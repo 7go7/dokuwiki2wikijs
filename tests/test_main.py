@@ -1,0 +1,179 @@
+import gzip
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import main
+
+
+class MediaLinkTests(unittest.TestCase):
+    def test_dot_in_page_id_is_replaced_for_wikijs_path(self):
+        self.assertEqual(main._dokuwiki_id_to_path("manual:faq.v2"), "manual/faq-v2")
+
+    def test_relative_media_id_is_resolved_from_page_namespace(self):
+        markdown = main._dk_to_md_regex("{{diagram.png|Diagram}}", "manual:guide:start")
+
+        self.assertEqual(markdown, "![Diagram](../../_media/manual/guide/diagram.png)")
+
+    def test_absolute_media_id_is_resolved_from_root(self):
+        markdown = main._dk_to_md_regex("{{:shared:diagram.png}}", "manual:guide:start")
+
+        self.assertEqual(markdown, "![](../../_media/shared/diagram.png)")
+
+    def test_parent_namespace_media_id_is_normalized(self):
+        markdown = main._dk_to_md_regex(
+            "{{..:shared:diagram.png}}",
+            "manual:guide:start",
+        )
+
+        self.assertEqual(markdown, "![](../../_media/manual/shared/diagram.png)")
+
+    def test_existing_root_media_is_used_when_relative_target_is_missing(self):
+        media_id = main._resolve_media_id(
+            "diagram.png",
+            "manual:guide:start",
+            {"diagram.png"},
+        )
+
+        self.assertEqual(media_id, "diagram.png")
+
+    def test_unique_case_insensitive_media_match_uses_stored_case(self):
+        media_id = main._resolve_media_id(
+            "diagram.png",
+            "start",
+            {"Diagram.png"},
+        )
+
+        self.assertEqual(media_id, "Diagram.png")
+
+    def test_media_size_query_is_not_used_as_a_filename(self):
+        markdown = main._dk_to_md_regex("{{diagram.png?200x100}}", "start")
+
+        self.assertEqual(markdown, "![](_media/diagram.png)")
+
+    def test_external_image_urls_are_preserved(self):
+        markdown = main._dk_to_md_regex("{{https://example.com/image.png|Remote}}", "start")
+
+        self.assertEqual(markdown, "![Remote](https://example.com/image.png)")
+
+    def test_converted_media_link_resolves_to_copied_file(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            pages = root / "pages"
+            media = root / "media"
+            output = root / "output"
+            page = pages / "manual" / "guide" / "start.txt"
+            media_file = media / "manual" / "guide" / "diagram.png"
+            page.parent.mkdir(parents=True)
+            media_file.parent.mkdir(parents=True)
+            page.write_text("{{diagram.png}}", encoding="utf-8")
+            media_file.write_bytes(b"image")
+
+            with patch.object(main, "dk2md", None):
+                main.convert_site(pages, output, media_dir=media)
+
+            markdown = (output / "manual" / "guide" / "start.md").read_text(encoding="utf-8")
+            self.assertIn("../../_media/manual/guide/diagram.png", markdown)
+            self.assertTrue((output / "_media" / "manual" / "guide" / "diagram.png").is_file())
+
+    def test_media_referenced_from_page_is_restored_from_latest_attic_revision(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            pages = root / "pages"
+            media = root / "media"
+            attic = root / "media_attic"
+            output = root / "output"
+            page = pages / "manual" / "start.txt"
+            old_revision = attic / "manual" / "diagram.1700000000.png"
+            latest_revision = attic / "manual" / "diagram.1800000000.png"
+            page.parent.mkdir(parents=True)
+            old_revision.parent.mkdir(parents=True)
+            media.mkdir()
+            page.write_text("{{diagram.png}}", encoding="utf-8")
+            old_revision.write_bytes(b"old")
+            latest_revision.write_bytes(b"latest")
+
+            with patch.object(main, "dk2md", None):
+                main.convert_site(
+                    pages,
+                    output,
+                    media_dir=media,
+                    media_attic_dir=attic,
+                )
+
+            markdown = (output / "manual" / "start.md").read_text(encoding="utf-8")
+            restored_media = output / "_media" / "manual" / "diagram.png"
+            self.assertIn("../_media/manual/diagram.png", markdown)
+            self.assertEqual(restored_media.read_bytes(), b"latest")
+
+    def test_missing_local_media_is_reported_but_external_urls_are_not(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            pages = root / "pages"
+            media = root / "media"
+            output = root / "output"
+            page = pages / "start.txt"
+            page.parent.mkdir(parents=True)
+            media.mkdir()
+            page.write_text(
+                "{{missing.png}} {{https://example.com/image.png}}",
+                encoding="utf-8",
+            )
+            stderr = io.StringIO()
+
+            with patch.object(main, "dk2md", None), contextlib.redirect_stderr(stderr):
+                main.convert_site(pages, output, media_dir=media)
+
+            self.assertIn("Warning: 1 local media reference", stderr.getvalue())
+
+    def test_history_sidecar_keeps_revisions_and_change_metadata(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            pages = root / "data" / "pages"
+            attic = root / "data" / "attic"
+            meta = root / "data" / "meta"
+            output = root / "markdown"
+            history = root / "history"
+            current_page = pages / "manual" / "start.txt"
+            archived_revision = attic / "manual" / "start.1700000000.txt.gz"
+            changes = meta / "manual" / "start.changes"
+            current_page.parent.mkdir(parents=True)
+            archived_revision.parent.mkdir(parents=True)
+            changes.parent.mkdir(parents=True)
+            current_page.write_text("Current page", encoding="utf-8")
+            with gzip.open(archived_revision, "wt", encoding="utf-8") as revision:
+                revision.write("Old revision")
+            changes.write_text(
+                "1700000000\t127.0.0.1\tE\tmanual:start\talice\told edit\t\t10\n"
+                "1700000100\t127.0.0.1\tE\tmanual:start\tbob\tcurrent edit\t\t5\n",
+                encoding="utf-8",
+            )
+
+            with patch.object(main, "dk2md", None):
+                main.convert_site(
+                    pages,
+                    output,
+                    attic_dir=attic,
+                    meta_dir=meta,
+                    history_dir=history,
+                )
+
+            records = [
+                json.loads(line)
+                for line in (history / "manifest.jsonl").read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual([record["timestamp"] for record in records], [1700000000, 1700000100])
+            self.assertEqual([record["author"] for record in records], ["alice", "bob"])
+            self.assertEqual([record["current"] for record in records], [False, True])
+            archived_markdown = history / records[0]["content_file"]
+            current_markdown = history / records[1]["content_file"]
+            self.assertEqual(archived_markdown.read_text(encoding="utf-8"), "Old revision")
+            self.assertEqual(current_markdown.read_text(encoding="utf-8"), "Current page")
+
+
+if __name__ == "__main__":
+    unittest.main()

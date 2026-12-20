@@ -6,12 +6,14 @@ A Python script that converts DokuWiki pages and media into Markdown files compa
 
 - **Converts DokuWiki pages** into Markdown format, with the proper headings, links, images, code blocks, bold/italic formatting, and tables.
 - **Preserves the DokuWiki namespace** hierarchy, converting `foo:bar:baz` into `foo/bar/baz.md`.
-- **Copies media files** from DokuWiki’s `data/media` directory into an `_media` folder next to the Markdown pages.
-- **No external dependencies** required, though the script can utilize `dokuwiki2markdown` if installed for more robust conversion.
+- **Copies media files** from DokuWiki’s `data/media` directory into a top-level `_media` folder and rewrites references relative to each Markdown page.
+- **Exports page revisions** and their DokuWiki author, timestamp, and summary to a history sidecar.
+- **Imports pages, media, and revisions** through the Wiki.js 3 REST API.
+- **No external dependencies** required. If `dokuwiki2markdown` is installed, it is used when media copying is disabled; media imports use the built-in converter to rewrite image paths.
 
 ## Installation
 
-You can use this script without any installation steps, as long as you have Python 3.8+ installed.
+You can use these scripts without any installation steps, as long as you have Python 3.10+ installed.
 
 1. Clone the repository:
    ```bash
@@ -33,20 +35,55 @@ Run the script as follows:
 python dokuwiki2wikijs.py /path/to/dokuwiki/data/pages /path/to/output/folder --media-dir /path/to/dokuwiki/data/media --verbose
 ```
 
+To restore a referenced file that is no longer in `data/media`, also provide the media attic:
+
+```bash
+python dokuwiki2wikijs.py /path/to/dokuwiki/data/pages /path/to/output/folder \
+    --media-dir /path/to/dokuwiki/data/media \
+    --media-attic-dir /path/to/dokuwiki/data/media_attic
+```
+
 ### Arguments:
 
 * `pages_dir`: Path to the `data/pages` directory of your DokuWiki installation.
 * `output_dir`: Path to the output directory where Markdown files will be stored.
 * `--media-dir`: Path to the `data/media` directory for copying media files (optional).
+* `--media-attic-dir`: Path to `data/media_attic`; the newest archived revision is restored only when the current media file is missing (optional).
 * `--force`: Overwrite existing files in the output directory.
 * `--verbose`: Show detailed output of the conversion process.
 
-## How to Import to Wiki.js
+## Convert and Import to Wiki.js 3
 
-1. Log in to **Wiki.js** as an administrator.
-2. Go to **Administration → Import → Markdown Folder**.
-3. Select the folder where the converted Markdown files were saved.
-4. Review the preview and click **Import**.
+Convert pages, media, and the revision sidecar from a DokuWiki `data` directory:
+
+```bash
+python main.py /path/to/data/pages ./wikijs-import \
+    --media-dir /path/to/data/media \
+    --media-attic-dir /path/to/data/media_attic \
+    --attic-dir /path/to/data/attic \
+    --meta-dir /path/to/data/meta \
+    --history-dir ./wikijs-import-history
+```
+
+Check the generated files without contacting Wiki.js:
+
+```bash
+python import_wikijs.py ./wikijs-import ./wikijs-import-history --dry-run
+```
+
+Create a Wiki.js **personal access token** for a user allowed to read and create pages, read and upload assets, and read page history. Set it in the environment, then run the importer with the target site UUID:
+
+```bash
+export WIKIJS_TOKEN='your-personal-access-token'
+python import_wikijs.py ./wikijs-import ./wikijs-import-history \
+    --url https://wiki.example.com \
+    --site-id 00000000-0000-0000-0000-000000000000 \
+    --locale en
+```
+
+The importer uploads assets and creates each page from its oldest revision, then updates it through the remaining non-empty revisions, including revisions whose content is identical. Wiki.js records the authenticated importer as the native revision author and uses the import time; the original DokuWiki author, timestamp, and summary are included in each change reason and retained exactly in the sidecar. Wiki.js 3 does not expose API fields to set native revision authors or timestamps.
+
+If an import is interrupted, rerun with `--resume`. It continues only when the current Wiki.js page content and history length match the import. After page updates, the importer queues a final render for each page; Wiki.js rendering runs asynchronously and requires its browser-rendering support to be available.
 
 ## License
 
