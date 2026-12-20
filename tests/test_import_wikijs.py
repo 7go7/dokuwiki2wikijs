@@ -1,11 +1,15 @@
+import argparse
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
+from urllib.error import HTTPError
 
 import import_wikijs
+import rollback_wikijs
 
 
 class FakeResponse:
@@ -24,10 +28,15 @@ class FakeResponse:
 
 class FakeImportClient:
     def __init__(self, existing_pages=None):
+        self.api_url = "https://wiki.example.com/_api"
+        self.site_id = "site-uuid"
         self.existing_pages = existing_pages or {}
         self.updates = []
         self.created = []
         self.rendered = []
+        self.deleted_pages = []
+        self.deleted_assets = []
+        self.uploaded = []
 
     def list_existing(self, _locale):
         return self.existing_pages, {}
@@ -44,6 +53,21 @@ class FakeImportClient:
 
     def queue_render(self, page_id):
         self.rendered.append(page_id)
+
+    def upload_asset(self, path, folder_path, filename, _locale):
+        self.uploaded.append(path)
+        return {
+            "id": "new-asset-id",
+            "folderPath": folder_path,
+            "fileName": filename,
+            "fileSize": path.stat().st_size,
+        }
+
+    def delete_page(self, page_id):
+        self.deleted_pages.append(page_id)
+
+    def delete_asset(self, asset_id):
+        self.deleted_assets.append(asset_id)
 
 
 class ImportClientTests(unittest.TestCase):
@@ -87,6 +111,53 @@ class ImportClientTests(unittest.TestCase):
             requests[0].get_header("Authorization"),
             "Bearer personal-token",
         )
+
+    def test_rollback_uses_site_scoped_delete_endpoints(self):
+        client = import_wikijs.WikiJsClient(
+            "https://wiki.example.com",
+            "personal-token",
+            "site-uuid",
+        )
+        requests = []
+
+        def fake_urlopen(request, timeout):
+            requests.append(request)
+            return FakeResponse(b"")
+
+        with patch("import_wikijs.urllib.request.urlopen", side_effect=fake_urlopen):
+            client.delete_page("page-uuid")
+            client.delete_asset("asset-uuid")
+
+        self.assertEqual([request.method for request in requests], ["DELETE", "DELETE"])
+        self.assertEqual(
+            [request.full_url for request in requests],
+            [
+                "https://wiki.example.com/_api/sites/site-uuid/pages/page-uuid",
+                "https://wiki.example.com/_api/sites/site-uuid/assets/asset-uuid",
+            ],
+        )
+
+    def test_rollback_treats_already_missing_resources_as_complete(self):
+        client = import_wikijs.WikiJsClient(
+            "https://wiki.example.com",
+            "personal-token",
+            "site-uuid",
+        )
+
+        def fake_urlopen(request, timeout):
+            raise HTTPError(request.full_url, 404, "Not Found", {}, io.BytesIO(b"missing"))
+
+        with patch("import_wikijs.urllib.request.urlopen", side_effect=fake_urlopen):
+            client.delete_page("page-uuid")
+            client.delete_asset("asset-uuid")
+
+    def test_site_id_parser_requires_a_uuid(self):
+        self.assertEqual(
+            import_wikijs.parse_site_id("00000000-0000-0000-0000-000000000000"),
+            "00000000-0000-0000-0000-000000000000",
+        )
+        with self.assertRaisesRegex(argparse.ArgumentTypeError, "must be a UUID"):
+            import_wikijs.parse_site_id("not-a-uuid")
 
     def test_asset_upload_posts_raw_bytes_and_returns_asset_metadata(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -256,17 +327,24 @@ class ImportClientTests(unittest.TestCase):
             history.mkdir()
             revisions = [
                 {"timestamp": 1700000000, "author": "alice", "summary": "Old", "current": False,
-                 "content_file": "revisions/start/old.md"},
+                 "content_file": "revisions/manual/start/old.md"},
                 {"timestamp": 1700000100, "author": "bob", "summary": "Current", "current": True,
-                 "content_file": "revisions/start/current.md"},
+                 "content_file": "revisions/manual/start/current.md"},
             ]
-            (history / "revisions" / "start").mkdir(parents=True)
-            (history / "revisions" / "start" / "old.md").write_text("# First\n", encoding="utf-8")
-            (history / "revisions" / "start" / "current.md").write_text("# Second\n", encoding="utf-8")
+            revision_dir = history / "revisions" / "manual" / "start"
+            revision_dir.mkdir(parents=True)
+            (revision_dir / "old.md").write_text(
+                "# First\n\n![Photo](../_media/photo.png)\n",
+                encoding="utf-8",
+            )
+            (revision_dir / "current.md").write_text(
+                "# Second\n\n![Photo](../_media/photo.png)\n",
+                encoding="utf-8",
+            )
             manifest = [
                 {
                     "page_id": "start",
-                    "path": "start",
+                    "path": "manual/start",
                     **revision,
                 }
                 for revision in revisions
@@ -277,14 +355,151 @@ class ImportClientTests(unittest.TestCase):
             )
             media = root / "_media"
             media.mkdir()
+            (media / "photo.png").write_bytes(b"photo")
             client = FakeImportClient()
 
             result = import_wikijs.import_history(client, history, media, "en")
+            run_manifest = history / "wikijs-import-site-uuid.jsonl"
+            manifest_header, records, _ = import_wikijs.read_import_manifest(run_manifest)
 
         self.assertEqual(result, (1, 2))
         self.assertEqual([state["title"] for _, state in client.created], ["First"])
+        self.assertIn("/_media/photo.png", client.created[0][1]["content"])
         self.assertEqual([state["title"] for _, state in client.updates], ["Second"])
         self.assertEqual(client.rendered, ["new-page-id"])
+        self.assertEqual(manifest_header["site_id"], "site-uuid")
+        self.assertEqual([(record["kind"], record["id"]) for record in records], [
+            ("asset", "new-asset-id"),
+            ("page", "new-page-id"),
+        ])
+
+    def test_import_manifest_requires_resume_and_matching_site(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "run.jsonl"
+            journal = import_wikijs.ImportJournal(
+                path,
+                site_id="site-uuid",
+                api_url="https://wiki.example.com/_api",
+                locale="en",
+                resume=False,
+            )
+            journal.record_resource("page", "page-uuid", "manual/start")
+
+            with self.assertRaises(FileExistsError):
+                import_wikijs.ImportJournal(
+                    path,
+                    site_id="site-uuid",
+                    api_url="https://wiki.example.com/_api",
+                    locale="en",
+                    resume=False,
+                )
+            with self.assertRaisesRegex(ValueError, "different site"):
+                import_wikijs.ImportJournal(
+                    path,
+                    site_id="other-site",
+                    api_url="https://wiki.example.com/_api",
+                    locale="en",
+                    resume=True,
+                )
+
+    def test_resume_refuses_existing_content_without_its_manifest(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            history = root / "history"
+            history.mkdir()
+            revision_dir = history / "revisions" / "start"
+            revision_dir.mkdir(parents=True)
+            (revision_dir / "current.md").write_text("# Start\n", encoding="utf-8")
+            (history / "manifest.jsonl").write_text(
+                json.dumps({
+                    "page_id": "start",
+                    "path": "start",
+                    "timestamp": 1700000000,
+                    "author": "alice",
+                    "summary": "Current",
+                    "current": True,
+                    "content_file": "revisions/start/current.md",
+                }) + "\n",
+                encoding="utf-8",
+            )
+            media = root / "_media"
+            media.mkdir()
+            client = FakeImportClient({"start": "untracked-page-id"})
+
+            with self.assertRaisesRegex(ValueError, "no rollback manifest"):
+                import_wikijs.import_history(
+                    client,
+                    history,
+                    media,
+                    "en",
+                    resume=True,
+                )
+
+            self.assertEqual(client.created, [])
+            self.assertEqual(client.updates, [])
+
+
+class RollbackTests(unittest.TestCase):
+    class FakeRollbackClient:
+        api_url = "https://wiki.example.com/_api"
+        site_id = "site-uuid"
+
+        def __init__(self):
+            self.deleted = []
+
+        def delete_page(self, page_id):
+            self.deleted.append(("page", page_id))
+
+        def delete_asset(self, asset_id):
+            self.deleted.append(("asset", asset_id))
+
+    def test_rollback_deletes_only_recorded_resources_and_is_resumable(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            manifest = Path(temp_dir) / "run.jsonl"
+            journal = import_wikijs.ImportJournal(
+                manifest,
+                site_id="site-uuid",
+                api_url="https://wiki.example.com/_api",
+                locale="en",
+                resume=False,
+            )
+            journal.record_resource("asset", "asset-uuid", "_media/photo.png")
+            journal.record_resource("page", "page-uuid", "manual/start")
+            client = self.FakeRollbackClient()
+
+            result = rollback_wikijs.rollback_import(client, manifest)
+            second_result = rollback_wikijs.rollback_import(client, manifest)
+
+            _header, _resources, rolled_back = import_wikijs.read_import_manifest(manifest)
+
+        self.assertEqual(result, (1, 1))
+        self.assertEqual(second_result, (0, 0))
+        self.assertEqual(
+            client.deleted,
+            [("page", "page-uuid"), ("asset", "asset-uuid")],
+        )
+        self.assertEqual(
+            rolled_back,
+            {("page", "page-uuid"), ("asset", "asset-uuid")},
+        )
+
+    def test_rollback_refuses_a_different_target_site(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            manifest = Path(temp_dir) / "run.jsonl"
+            import_wikijs.ImportJournal(
+                manifest,
+                site_id="site-uuid",
+                api_url="https://wiki.example.com/_api",
+                locale="en",
+                resume=False,
+            )
+            client = self.FakeRollbackClient()
+            client.site_id = "other-site"
+
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                rollback_wikijs.rollback_import(client, manifest)
+
+            self.assertEqual(client.deleted, [])
 
 
 if __name__ == "__main__":

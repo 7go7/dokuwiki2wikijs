@@ -81,9 +81,24 @@ python import_wikijs.py ./wikijs-import ./wikijs-import-history \
     --locale en
 ```
 
+The importer writes a rollback manifest to `./wikijs-import-history/wikijs-import-<site-id>.jsonl` by default. Keep it with the export, and pass the same `--manifest` path when resuming an interrupted import.
+
 The importer uploads assets and creates each page from its oldest revision, then updates it through the remaining non-empty revisions, including revisions whose content is identical. Wiki.js records the authenticated importer as the native revision author and uses the import time; the original DokuWiki author, timestamp, and summary are included in each change reason and retained exactly in the sidecar. Wiki.js 3 does not expose API fields to set native revision authors or timestamps.
 
 If an import is interrupted, rerun with `--resume`. It continues only when the current Wiki.js page content and history length match the import. After page updates, the importer queues a final render for each page; Wiki.js rendering runs asynchronously and requires its browser-rendering support to be available.
+
+### Roll Back an Import
+
+The rollback command is a dry run unless `--apply` is supplied. It checks the manifest's site and URL, then deletes only the recorded page and asset IDs. Page deletion moves pages to the recycle bin; asset deletion removes the asset from storage. It does not change Wiki.js configuration or purge the recycle bin.
+
+```bash
+MANIFEST=./wikijs-import-history/wikijs-import-00000000-0000-0000-0000-000000000000.jsonl
+python rollback_wikijs.py "$MANIFEST" \
+    --url https://wiki.example.com \
+    --site-id 00000000-0000-0000-0000-000000000000
+```
+
+Review the listed IDs and paths, then add `--apply` to perform the rollback. The token must also be allowed to delete pages and manage assets. Keep a backup of the Wiki.js database and asset storage as a recovery precaution. A new import after rollback needs a new manifest path; rollback records make the old manifest non-resumable.
 
 ## License
 
