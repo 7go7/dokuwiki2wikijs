@@ -62,7 +62,7 @@ def debug(enabled: bool, *msg: object) -> None:
 
 # ---------------------------------------------------------------------------
 # Primitive regex‑based converter (good enough for most clean pages)
-_HEADING_RE = re.compile(r"^(={2,6})\s*(.*?)\s*={2,}$", re.MULTILINE)
+_HEADING_RE = re.compile(r"^[ \t]*(={2,6})\s*(.*?)\s*={2,}[ \t]*$", re.MULTILINE)
 _BOLD_ITALIC_REPLACEMENTS: Tuple[Tuple[str, str], ...] = (
     (r"\*\*([^*]+)\*\*", r"**\1**"),  # bold stays bold but normalise spacing
     (r"//([^/\n]+)//", r"*\1*"),      # italic → *italic*

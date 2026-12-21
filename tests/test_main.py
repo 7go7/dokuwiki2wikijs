@@ -16,6 +16,11 @@ class MediaLinkTests(unittest.TestCase):
 
         self.assertEqual(markdown, "##### Noter\n")
 
+    def test_heading_with_leading_space_is_converted(self):
+        markdown = main._dk_to_md_regex(" ====== Leverandører ======\n", "equipment:suppliers")
+
+        self.assertEqual(markdown, "###### Leverandører\n")
+
     def test_dot_in_page_id_is_replaced_for_wikijs_path(self):
         self.assertEqual(main._dokuwiki_id_to_path("manual:faq.v2"), "manual/faq-v2")
 
