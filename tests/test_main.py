@@ -11,6 +11,19 @@ import main
 
 
 class MediaLinkTests(unittest.TestCase):
+    def test_dokuwiki_hard_breaks_become_html_breaks(self):
+        markdown = main._dk_to_md_regex(
+            "**First**\\\\ Next line\n"
+            "End of line\\\\\n",
+            "members:start",
+        )
+
+        self.assertEqual(
+            markdown,
+            "**First**<br>Next line\n"
+            "End of line<br>\n",
+        )
+
     def test_heading_with_unbalanced_closing_equals_does_not_keep_extra_marker(self):
         markdown = main._dk_to_md_regex("===== Noter ======\n", "equipment:ms40")
 
@@ -125,6 +138,17 @@ class MediaLinkTests(unittest.TestCase):
             "[Skalborg pizza](http://www.skalborgpizza.dk/)\n"
             "[website](http://sommerhack.dk)\n"
             "[Carl's Jr.](https://carlsjr.dk/)",
+        )
+
+    def test_unlabeled_external_link_keeps_existing_text_spacing(self):
+        markdown = main._dk_to_md_regex(
+            "Coelostat [[http://example.com/coelostat]]",
+            "members:mh",
+        )
+
+        self.assertEqual(
+            markdown,
+            "Coelostat [http://example.com/coelostat](http://example.com/coelostat)",
         )
 
     def test_internal_links_use_absolute_wikijs_paths_without_markdown_suffix(self):

@@ -76,6 +76,8 @@ _NOWIKI_RE = re.compile(r"<nowiki>(.*?)</nowiki>", re.S)
 _TABLE_HEADER_RE = re.compile(r"^\^(.*)\^(?:ML)?\r?\n?", re.M)
 _MIXED_TABLE_RE = re.compile(r"^(?:\^[^\r\n]*\|[^\r\n]*\|[ \t]*\r?\n?)+", re.M)
 _NSPAGES_RE = re.compile(r"<nspages\b(?P<arguments>[^>]*)>", re.I)
+_LINEBREAK_RE = re.compile(r"\\\\[ \t]*(?=\r?$)", re.M)
+_INLINE_LINEBREAK_RE = re.compile(r"\\\\[ \t]+")
 
 
 def _expand_nspages(
@@ -118,6 +120,9 @@ def _dk_to_md_regex(
     page_titles: dict[str, str] | None = None,
 ) -> str:
     """Very small DokuWiki → Markdown subset using regexes."""
+
+    source = _INLINE_LINEBREAK_RE.sub("<br>", source)
+    source = _LINEBREAK_RE.sub("<br>", source)
 
     def heading(m: re.Match[str]) -> str:  # noqa: D401
         level = len(m.group(1))
