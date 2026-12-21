@@ -55,6 +55,23 @@ class MediaLinkTests(unittest.TestCase):
 
         self.assertEqual(markdown, "![](_media/diagram.png)")
 
+    def test_dokuwiki_monospace_is_converted_to_inline_code(self):
+        markdown = main._dk_to_md_regex("''drillpress.hal9k.dk''", "infrastruktur:it-services:drillpress")
+
+        self.assertEqual(markdown, "`drillpress.hal9k.dk`")
+
+    def test_absolute_image_with_empty_caption_and_size_is_converted(self):
+        markdown = main._dk_to_md_regex(
+            "{{ :infrastruktur:it-services:netvaerk:img_4173.jpg?450 |}}",
+            "infrastruktur:it-services:netvaerk:krydsfelt",
+            {"infrastruktur/it-services/netvaerk/img_4173.jpg"},
+        )
+
+        self.assertEqual(
+            markdown,
+            "![](../../../_media/infrastruktur/it-services/netvaerk/img_4173.jpg)",
+        )
+
     def test_external_image_urls_are_preserved(self):
         markdown = main._dk_to_md_regex("{{https://example.com/image.png|Remote}}", "start")
 
@@ -82,6 +99,17 @@ class MediaLinkTests(unittest.TestCase):
         )
 
         self.assertEqual(markdown, "[Slack](/infrastruktur/it-services/slack)")
+
+    def test_unlabeled_absolute_internal_link_omits_leading_colon_from_label(self):
+        markdown = main._dk_to_md_regex(
+            "[[:equipment:powertools/baandpudser]]",
+            "infrastruktur:traevaerksted",
+        )
+
+        self.assertEqual(
+            markdown,
+            "[equipment:powertools/baandpudser](/equipment/powertools/baandpudser)",
+        )
 
     def test_internal_link_with_empty_label_is_converted(self):
         markdown = main._dk_to_md_regex("[[members:start|]]", "membership:start")
@@ -119,6 +147,35 @@ class MediaLinkTests(unittest.TestCase):
         self.assertEqual(
             markdown,
             "| Navn | Kommentar |\n| --- | --- |\n| Pizzaland | Ostekant |",
+        )
+
+    def test_dokuwiki_table_header_with_trailing_ml_gets_markdown_separator(self):
+        markdown = main._dk_to_md_regex(
+            "^ Hostname ^ IPv4 ^ MAC address ^ML\n| router | 10.0.0.1 | aa:bb:cc |",
+            "network",
+        )
+
+        self.assertEqual(
+            markdown,
+            "| Hostname | IPv4 | MAC address |\n"
+            "| --- | --- | --- |\n"
+            "| router | 10.0.0.1 | aa:bb:cc |",
+        )
+
+    def test_dokuwiki_mixed_header_rows_become_a_markdown_table(self):
+        markdown = main._dk_to_md_regex(
+            "^ QR-ID | HQR133 |\n"
+            "^ Navn | JET Oscillerende Spindelpudser JBOS-5 |\n"
+            "^ Sikkerhed | Høreværn, sikkerhedsbriller |\n",
+            "equipment:spindelpudser",
+        )
+
+        self.assertEqual(
+            markdown,
+            "| QR-ID | HQR133 |\n"
+            "| --- | --- |\n"
+            "| **Navn** | JET Oscillerende Spindelpudser JBOS-5 |\n"
+            "| **Sikkerhed** | Høreværn, sikkerhedsbriller |\n",
         )
 
     def test_converted_media_link_resolves_to_copied_file(self):

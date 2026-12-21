@@ -67,11 +67,13 @@ _BOLD_ITALIC_REPLACEMENTS: Tuple[Tuple[str, str], ...] = (
     (r"\*\*([^*]+)\*\*", r"**\1**"),  # bold stays bold but normalise spacing
     (r"//([^/\n]+)//", r"*\1*"),      # italic → *italic*
 )
+_MONOSPACE_RE = re.compile(r"''([^'\n]+)''")
 _LINK_RE = re.compile(r"\[\[(?P<target>[^]|]+)(?:\|(?P<label>[^]]*))?]]")
-_IMAGE_RE = re.compile(r"{{(?P<target>[^}|]+)(?:\|(?P<alt>[^}]+))?}}")
+_IMAGE_RE = re.compile(r"{{(?P<target>[^}|]+)(?:\|(?P<alt>[^}]*))?}}")
 _CODEBLOCK_RE = re.compile(r"<code(?: [^>]*)?>\n?(.*?)\n?</code>", re.S)
 _NOWIKI_RE = re.compile(r"<nowiki>(.*?)</nowiki>", re.S)
-_TABLE_HEADER_RE = re.compile(r"^\^(.*)\^\r?\n?", re.M)
+_TABLE_HEADER_RE = re.compile(r"^\^(.*)\^(?:ML)?\r?\n?", re.M)
+_MIXED_TABLE_RE = re.compile(r"^(?:\^[^\r\n]*\|[^\r\n]*\|[ \t]*\r?\n?)+", re.M)
 
 
 def _dk_to_md_regex(
@@ -91,6 +93,8 @@ def _dk_to_md_regex(
     for pattern, repl in _BOLD_ITALIC_REPLACEMENTS:
         txt = re.sub(pattern, repl, txt)
 
+    txt = _MONOSPACE_RE.sub(r"`\1`", txt)
+
     # Code blocks
     txt = _CODEBLOCK_RE.sub(lambda m: f"```\n{m.group(1).rstrip()}\n```", txt)
     txt = _NOWIKI_RE.sub(lambda m: f"```\n{m.group(1).rstrip()}\n```", txt)
@@ -103,6 +107,26 @@ def _dk_to_md_regex(
 
     # Links
     txt = _LINK_RE.sub(lambda m: _replace_links(m, page_ns), txt)
+
+    def mixed_table(match: re.Match[str]) -> str:
+        rows = [
+            [cell.strip() for cell in line.strip()[1:-1].split("|")]
+            for line in match.group(0).splitlines()
+        ]
+        column_count = max(len(row) for row in rows)
+        rows = [row + [""] * (column_count - len(row)) for row in rows]
+        markdown_rows = [
+            "| " + " | ".join(rows[0]) + " |",
+            "| " + " | ".join("---" for _ in range(column_count)) + " |",
+        ]
+        for row in rows[1:]:
+            if row[0]:
+                row[0] = f"**{row[0]}**"
+            markdown_rows.append("| " + " | ".join(row) + " |")
+        result = "\n".join(markdown_rows)
+        return result + ("\n" if match.group(0).endswith("\n") else "")
+
+    txt = _MIXED_TABLE_RE.sub(mixed_table, txt)
 
     def table_header(match: re.Match[str]) -> str:
         cells = [cell.strip() for cell in match.group(1).split("^")]
@@ -140,7 +164,7 @@ def _replace_media(
 
 def _replace_links(match: re.Match[str], page_ns: str) -> str:
     target = match.group("target")
-    label = match.group("label") or target
+    label = match.group("label") or target.lstrip(":")
     if re.match(r"^(?:https?:|mailto:|ftp:|//)", target, re.IGNORECASE):
         if target.lower().startswith("mailto:"):
             target = quote(target, safe=":@?=&%+.-_#")
