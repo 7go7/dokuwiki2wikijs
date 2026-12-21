@@ -166,7 +166,7 @@ class ImportClientTests(unittest.TestCase):
             response_body = json.dumps({
                 "asset": {
                     "fileName": "photo.png",
-                    "folderPath": "_media",
+                    "folderPath": "media",
                     "fileSize": 11,
                 }
             }).encode()
@@ -181,7 +181,7 @@ class ImportClientTests(unittest.TestCase):
                 self.assertIn("/_api/sites/site-uuid/assets?", request.full_url)
                 self.assertEqual(
                     parse_qs(urlparse(request.full_url).query),
-                    {"fileName": ["photo.png"], "folderPath": ["_media"], "locale": ["en"]},
+                    {"fileName": ["photo.png"], "folderPath": ["media"], "locale": ["en"]},
                 )
                 self.assertEqual(request.get_header("Authorization"), "Bearer personal-token")
                 self.assertEqual(request.get_header("Content-type"), "image/png")
@@ -190,10 +190,35 @@ class ImportClientTests(unittest.TestCase):
                 return FakeResponse(response_body)
 
             with patch("import_wikijs.urllib.request.urlopen", side_effect=fake_urlopen):
-                asset = client.upload_asset(asset_path, "_media", "photo.png", "en")
+                asset = client.upload_asset(asset_path, "media", "photo.png", "en")
 
-            self.assertEqual(asset["folderPath"], "_media")
-            self.assertEqual(import_wikijs._asset_url(asset), "/_media/photo.png")
+            self.assertEqual(asset["folderPath"], "media")
+            self.assertEqual(import_wikijs._asset_url(asset), "/media/photo.png")
+
+    def test_media_folder_paths_use_wikijs_safe_segments(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            media = Path(temp_dir)
+            nested = media / "Equipment Manuals" / "powertools_v2" / "drill press.pdf"
+            nested.parent.mkdir(parents=True)
+            nested.write_bytes(b"manual")
+
+            files = import_wikijs._media_files(media)
+
+        self.assertEqual(
+            files[0][2],
+            ("media", "equipment-manuals", "powertools-v2", "drill_press.pdf"),
+        )
+
+    def test_colliding_sanitized_media_folders_are_rejected(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            media = Path(temp_dir)
+            for folder in ("tool_room", "tool room"):
+                path = media / folder / "manual.pdf"
+                path.parent.mkdir()
+                path.write_bytes(b"manual")
+
+            with self.assertRaisesRegex(ValueError, "Multiple media files map"):
+                import_wikijs._media_files(media)
 
     def test_tree_listing_finds_pages_in_nested_folders(self):
         client = import_wikijs.WikiJsClient(
@@ -364,7 +389,7 @@ class ImportClientTests(unittest.TestCase):
 
         self.assertEqual(result, (1, 2))
         self.assertEqual([state["title"] for _, state in client.created], ["First"])
-        self.assertIn("/_media/photo.png", client.created[0][1]["content"])
+        self.assertIn("/media/photo.png", client.created[0][1]["content"])
         self.assertEqual([state["title"] for _, state in client.updates], ["Second"])
         self.assertEqual(client.rendered, ["new-page-id"])
         self.assertEqual(manifest_header["site_id"], "site-uuid")
@@ -463,7 +488,7 @@ class RollbackTests(unittest.TestCase):
                 locale="en",
                 resume=False,
             )
-            journal.record_resource("asset", "asset-uuid", "_media/photo.png")
+            journal.record_resource("asset", "asset-uuid", "media/photo.png")
             journal.record_resource("page", "page-uuid", "manual/start")
             client = self.FakeRollbackClient()
 

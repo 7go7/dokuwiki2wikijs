@@ -13,6 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import unicodedata
 from pathlib import Path, PurePosixPath
 
 _IMAGE_LINK_RE = re.compile(r"!\[(?P<alt>[^]]*)\]\((?P<url>[^)]+)\)")
@@ -126,6 +127,16 @@ def _sanitize_asset_segment(value: str) -> str:
     return value
 
 
+def _sanitize_asset_folder_segment(value: str) -> str:
+    normalized = unicodedata.normalize("NFKD", value)
+    ascii_name = normalized.encode("ascii", "ignore").decode("ascii").lower()
+    segment = re.sub(r"[^a-z0-9]+", "-", ascii_name).strip("-")
+    segment = segment[:240].rstrip("-")
+    if not segment:
+        raise ValueError(f"Cannot map media folder to a Wiki.js-safe name: {value!r}")
+    return segment
+
+
 def _media_files(media_dir: Path) -> list[tuple[Path, str, tuple[str, ...]]]:
     if not media_dir.exists():
         return []
@@ -138,7 +149,10 @@ def _media_files(media_dir: Path) -> list[tuple[Path, str, tuple[str, ...]]]:
         if not path.is_file():
             continue
         relative = PurePosixPath(path.relative_to(media_dir).as_posix())
-        folders = ("_media", *(_sanitize_asset_segment(part) for part in relative.parts[:-1]))
+        folders = (
+            "media",
+            *(_sanitize_asset_folder_segment(part) for part in relative.parts[:-1]),
+        )
         filename = _sanitize_asset_segment(relative.name)
         remote_path = "/".join((*folders, filename))
         if remote_path in remote_paths:
@@ -560,12 +574,19 @@ def upload_media(
         if existing:
             asset = existing
         else:
-            asset = client.upload_asset(
-                path,
-                "/".join(remote_parts[:-1]),
-                remote_parts[-1],
-                locale,
-            )
+            folder_path = "/".join(remote_parts[:-1])
+            try:
+                asset = client.upload_asset(
+                    path,
+                    folder_path,
+                    remote_parts[-1],
+                    locale,
+                )
+            except RuntimeError as exc:
+                raise RuntimeError(
+                    f"Failed to upload media {relative!r} to Wiki.js folder "
+                    f"{folder_path!r}: {exc}"
+                ) from exc
             actual_path = posixpath.join(
                 asset.get("folderPath") or "",
                 asset["fileName"],
