@@ -60,6 +60,67 @@ class MediaLinkTests(unittest.TestCase):
 
         self.assertEqual(markdown, "![Remote](https://example.com/image.png)")
 
+    def test_external_links_are_preserved(self):
+        markdown = main._dk_to_md_regex(
+            "[[http://www.skalborgpizza.dk/|Skalborg pizza]]\n"
+            "[[http://sommerhack.dk|website]]\n"
+            "[[https://carlsjr.dk/|Carl's Jr.]]",
+            "pizza",
+        )
+
+        self.assertEqual(
+            markdown,
+            "[Skalborg pizza](http://www.skalborgpizza.dk/)\n"
+            "[website](http://sommerhack.dk)\n"
+            "[Carl's Jr.](https://carlsjr.dk/)",
+        )
+
+    def test_internal_links_use_absolute_wikijs_paths_without_markdown_suffix(self):
+        markdown = main._dk_to_md_regex(
+            "[[infrastruktur:it-services:slack|Slack]]",
+            "membership:start",
+        )
+
+        self.assertEqual(markdown, "[Slack](/infrastruktur/it-services/slack)")
+
+    def test_internal_link_with_empty_label_is_converted(self):
+        markdown = main._dk_to_md_regex("[[members:start|]]", "membership:start")
+
+        self.assertEqual(markdown, "[members:start](/members/start)")
+
+    def test_bare_email_link_becomes_url_encoded_mailto_link(self):
+        markdown = main._dk_to_md_regex(
+            "[[sommerhack@lists.hal9k.dk?subject=Wikibruger skriveadgang|Sommerhack-crewet]]",
+            "sommerhack:frivillige",
+        )
+
+        self.assertEqual(
+            markdown,
+            "[Sommerhack-crewet](mailto:sommerhack@lists.hal9k.dk?subject=Wikibruger%20skriveadgang)",
+        )
+
+    def test_mailto_links_with_spaces_are_encoded(self):
+        markdown = main._dk_to_md_regex(
+            "[[mailto:someone@example.com?subject=Please help|Email]]",
+            "start",
+        )
+
+        self.assertEqual(
+            markdown,
+            "[Email](mailto:someone@example.com?subject=Please%20help)",
+        )
+
+    def test_dokuwiki_table_header_gets_markdown_separator(self):
+        markdown = main._dk_to_md_regex(
+            "^ Navn ^ Kommentar ^\n| Pizzaland | Ostekant |",
+            "pizza",
+        )
+
+        self.assertEqual(
+            markdown,
+            "| Navn | Kommentar |\n| --- | --- |\n| Pizzaland | Ostekant |",
+        )
+
     def test_converted_media_link_resolves_to_copied_file(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

@@ -65,13 +65,13 @@ def debug(enabled: bool, *msg: object) -> None:
 _HEADING_RE = re.compile(r"^(={2,6})\s*(.*?)\s*\1$", re.MULTILINE)
 _BOLD_ITALIC_REPLACEMENTS: Tuple[Tuple[str, str], ...] = (
     (r"\*\*([^*]+)\*\*", r"**\1**"),  # bold stays bold but normalise spacing
-    (r"//([^/]+)//", r"*\1*"),          # italic → *italic*
+    (r"//([^/\n]+)//", r"*\1*"),      # italic → *italic*
 )
-_LINK_RE = re.compile(r"\[\[(?P<target>[^]|]+)(?:\|(?P<label>[^]]+))?]]")
+_LINK_RE = re.compile(r"\[\[(?P<target>[^]|]+)(?:\|(?P<label>[^]]*))?]]")
 _IMAGE_RE = re.compile(r"{{(?P<target>[^}|]+)(?:\|(?P<alt>[^}]+))?}}")
 _CODEBLOCK_RE = re.compile(r"<code(?: [^>]*)?>\n?(.*?)\n?</code>", re.S)
 _NOWIKI_RE = re.compile(r"<nowiki>(.*?)</nowiki>", re.S)
-_TABLE_RE = re.compile(r"^\^(.*?)\^$", re.M)  # very naive table header detector
+_TABLE_HEADER_RE = re.compile(r"^\^(.*)\^\r?\n?", re.M)
 
 
 def _dk_to_md_regex(
@@ -104,8 +104,13 @@ def _dk_to_md_regex(
     # Links
     txt = _LINK_RE.sub(lambda m: _replace_links(m, page_ns), txt)
 
-    # Very rough table header conversion (optional – Wiki.js can parse pipe tables)
-    txt = _TABLE_RE.sub(lambda m: "| " + " | ".join(col.strip() for col in m.group(1).split("^")) + " |", txt)
+    def table_header(match: re.Match[str]) -> str:
+        cells = [cell.strip() for cell in match.group(1).split("^")]
+        row = "| " + " | ".join(cells) + " |"
+        separator = "| " + " | ".join("---" for _ in cells) + " |"
+        return f"{row}\n{separator}\n"
+
+    txt = _TABLE_HEADER_RE.sub(table_header, txt)
 
     return txt
 
@@ -136,8 +141,19 @@ def _replace_media(
 def _replace_links(match: re.Match[str], page_ns: str) -> str:
     target = match.group("target")
     label = match.group("label") or target
-    md_path = _dokuwiki_id_to_path(target, suffix=".md")
-    return f"[{label}]({md_path})"
+    if re.match(r"^(?:https?:|mailto:|ftp:|//)", target, re.IGNORECASE):
+        if target.lower().startswith("mailto:"):
+            target = quote(target, safe=":@?=&%+.-_#")
+        return f"[{label}]({target})"
+    address, separator, query = target.partition("?")
+    if re.fullmatch(r"[^@\s]+@[^@\s]+", address):
+        mailto = "mailto:" + quote(address, safe="@.+-_")
+        if separator:
+            mailto += "?" + quote(query, safe="=&%+.-_#")
+        return f"[{label}]({mailto})"
+    page_id = target.lstrip(":")
+    page_path = _dokuwiki_id_to_path(page_id)
+    return f"[{label}](/{page_path})"
 
 
 # ---------------------------------------------------------------------------
