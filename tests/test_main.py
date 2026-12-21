@@ -60,6 +60,19 @@ class MediaLinkTests(unittest.TestCase):
 
         self.assertEqual(markdown, "`drillpress.hal9k.dk`")
 
+    def test_dokuwiki_footnote_becomes_markdown_reference_and_definition(self):
+        markdown = main._dk_to_md_regex(
+            "This machine is dangerous((This is not an exaggeration. Search for "
+            "\"lathe accident\")) if used carelessly.",
+            "equipment:powertools:drejebaenk-royal",
+        )
+
+        self.assertEqual(
+            markdown,
+            "This machine is dangerous[^1] if used carelessly.\n\n"
+            "[^1]: This is not an exaggeration. Search for \"lathe accident\"\n",
+        )
+
     def test_absolute_image_with_empty_caption_and_size_is_converted(self):
         markdown = main._dk_to_md_regex(
             "{{ :infrastruktur:it-services:netvaerk:img_4173.jpg?450 |}}",
@@ -70,6 +83,18 @@ class MediaLinkTests(unittest.TestCase):
         self.assertEqual(
             markdown,
             "![](../../../_media/infrastruktur/it-services/netvaerk/img_4173.jpg)",
+        )
+
+    def test_pdf_attachment_is_converted_to_a_link(self):
+        markdown = main._dk_to_md_regex(
+            "{{ :equipment:powertools:tegninger.pdf |}}",
+            "equipment:powertools:huvema",
+            {"equipment/powertools/tegninger.pdf"},
+        )
+
+        self.assertEqual(
+            markdown,
+            "[tegninger.pdf](../../_media/equipment/powertools/tegninger.pdf)",
         )
 
     def test_external_image_urls_are_preserved(self):
@@ -177,6 +202,39 @@ class MediaLinkTests(unittest.TestCase):
             "| **Navn** | JET Oscillerende Spindelpudser JBOS-5 |\n"
             "| **Sikkerhed** | Høreværn, sikkerhedsbriller |\n",
         )
+
+    def test_nspages_expands_namespace_pages_using_titles_and_exclusions(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            pages = root / "pages"
+            output = root / "output"
+            fixtures = {
+                "planning/start.txt": (
+                    "====== Planning ======\n\n"
+                    "<nspages planning:meetings -exclude:start -textPages=\"\">\n\n"
+                    "<nspages -exclude:start -textPages=\"\">\n"
+                ),
+                "planning/meetings/start.txt": "====== Meetings ======\n",
+                "planning/meetings/2024-01-01.txt": "====== January meeting ======\n",
+                "planning/meetings/board/start.txt": "====== Board meetings ======\n",
+                "planning/meetings/board/2024-02-01.txt": "====== Board meeting ======\n",
+                "planning/idea.txt": "====== Project idea ======\n",
+            }
+            for name, content in fixtures.items():
+                path = pages / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+
+            with patch.object(main, "dk2md", None):
+                main.convert_site(pages, output)
+
+            markdown = (output / "planning" / "start.md").read_text(encoding="utf-8")
+
+        self.assertNotIn("<nspages", markdown)
+        self.assertIn("[January meeting](/planning/meetings/2024-01-01)", markdown)
+        self.assertIn("[Project idea](/planning/idea)", markdown)
+        self.assertNotIn("[Meetings](/planning/meetings/start)", markdown)
+        self.assertNotIn("[Board meeting]", markdown)
 
     def test_converted_media_link_resolves_to_copied_file(self):
         with tempfile.TemporaryDirectory() as temp_dir:

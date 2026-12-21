@@ -310,6 +310,19 @@ class ImportClientTests(unittest.TestCase):
 
         self.assertEqual(rewritten, "![Diagram](/_media/manual/diagram.png)")
 
+    def test_attachment_links_are_rewritten_to_wikijs_asset_urls(self):
+        markdown = "[Wiring diagrams](../../_media/equipment/powertools/tegninger.pdf)"
+        rewritten = import_wikijs.rewrite_media_links(
+            markdown,
+            "equipment/powertools/huvema",
+            {"equipment/powertools/tegninger.pdf": "/_media/equipment/powertools/tegninger.pdf"},
+        )
+
+        self.assertEqual(
+            rewritten,
+            "[Wiring diagrams](/_media/equipment/powertools/tegninger.pdf)",
+        )
+
     def test_revision_reason_carries_original_metadata(self):
         reason = import_wikijs._revision_reason(1700000000, "alice", "Updated page")
 

@@ -16,7 +16,7 @@ import uuid
 import unicodedata
 from pathlib import Path, PurePosixPath
 
-_IMAGE_LINK_RE = re.compile(r"!\[(?P<alt>[^]]*)\]\((?P<url>[^)]+)\)")
+_MEDIA_LINK_RE = re.compile(r"(?P<image>!)?\[(?P<label>[^]]*)\]\((?P<url>[^)]+)\)")
 _IMPORT_MANIFEST_VERSION = 1
 
 
@@ -308,9 +308,10 @@ def rewrite_media_links(content: str, page_path: str, media_urls: dict[str, str]
         media_url = media_urls.get(media_path[len("_media/"):])
         if not media_url:
             return match.group(0)
-        return f"![{match.group('alt')}]({media_url})"
+        image = match.group("image") or ""
+        return f"{image}[{match.group('label')}]({media_url})"
 
-    return _IMAGE_LINK_RE.sub(replace, content)
+    return _MEDIA_LINK_RE.sub(replace, content)
 
 
 def _normalize_api_url(base_url: str) -> str:

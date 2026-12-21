@@ -68,18 +68,54 @@ _BOLD_ITALIC_REPLACEMENTS: Tuple[Tuple[str, str], ...] = (
     (r"//([^/\n]+)//", r"*\1*"),      # italic → *italic*
 )
 _MONOSPACE_RE = re.compile(r"''([^'\n]+)''")
+_FOOTNOTE_RE = re.compile(r"\(\((?P<content>.*?)\)\)", re.S)
 _LINK_RE = re.compile(r"\[\[(?P<target>[^]|]+)(?:\|(?P<label>[^]]*))?]]")
 _IMAGE_RE = re.compile(r"{{(?P<target>[^}|]+)(?:\|(?P<alt>[^}]*))?}}")
 _CODEBLOCK_RE = re.compile(r"<code(?: [^>]*)?>\n?(.*?)\n?</code>", re.S)
 _NOWIKI_RE = re.compile(r"<nowiki>(.*?)</nowiki>", re.S)
 _TABLE_HEADER_RE = re.compile(r"^\^(.*)\^(?:ML)?\r?\n?", re.M)
 _MIXED_TABLE_RE = re.compile(r"^(?:\^[^\r\n]*\|[^\r\n]*\|[ \t]*\r?\n?)+", re.M)
+_NSPAGES_RE = re.compile(r"<nspages\b(?P<arguments>[^>]*)>", re.I)
+
+
+def _expand_nspages(
+    source: str,
+    page_ns: str,
+    page_titles: dict[str, str] | None,
+) -> str:
+    if page_titles is None:
+        return source
+
+    def replace(match: re.Match[str]) -> str:
+        arguments = match.group("arguments").strip()
+        namespace_match = re.match(r"(\S+)", arguments)
+        if namespace_match and not namespace_match.group(1).startswith("-"):
+            namespace = namespace_match.group(1).strip(":/").replace("/", ":")
+        else:
+            namespace = page_ns.rpartition(":")[0]
+
+        excluded = set(re.findall(r"(?:^|\s)-exclude:([^\s]+)", arguments))
+        children = []
+        for page_id, title in page_titles.items():
+            parent, _, name = page_id.rpartition(":")
+            if parent == namespace and name not in excluded:
+                children.append((page_id, title or name.replace("_", " ")))
+
+        lines = []
+        for page_id, title in sorted(children, key=lambda item: item[0].casefold()):
+            label = title.replace("[", r"\[").replace("]", r"\]")
+            path = _dokuwiki_id_to_path(page_id)
+            lines.append(f"* [{label}](/{path})")
+        return "\n".join(lines)
+
+    return _NSPAGES_RE.sub(replace, source)
 
 
 def _dk_to_md_regex(
     source: str,
     page_ns: str,
     available_media: set[str] | None = None,
+    page_titles: dict[str, str] | None = None,
 ) -> str:
     """Very small DokuWiki → Markdown subset using regexes."""
 
@@ -87,7 +123,23 @@ def _dk_to_md_regex(
         level = len(m.group(1))
         return f"{'#' * level} {m.group(2)}"
 
-    txt = _HEADING_RE.sub(heading, source)
+    footnotes = []
+
+    def footnote(match: re.Match[str]) -> str:
+        footnotes.append(match.group("content"))
+        return f"[^{len(footnotes)}]"
+
+    txt = _FOOTNOTE_RE.sub(footnote, source)
+    if footnotes:
+        definitions = []
+        for index, content in enumerate(footnotes, 1):
+            indented_content = content.replace("\n", "\n    ")
+            definitions.append(f"[^{index}]: {indented_content}")
+        definitions_text = "\n".join(definitions)
+        txt = f"{txt.rstrip()}\n\n{definitions_text}\n"
+
+    txt = _expand_nspages(txt, page_ns, page_titles)
+    txt = _HEADING_RE.sub(heading, txt)
 
     # Bold / italic replacements
     for pattern, repl in _BOLD_ITALIC_REPLACEMENTS:
@@ -149,8 +201,10 @@ def _replace_media(
     alt = match.groupdict().get("alt") or ""
     if re.match(r"^(?:https?:|data:|//)", target, re.IGNORECASE):
         md_path = target
+        filename = posixpath.basename(target.split("?", 1)[0].strip())
     else:
         media_id = _resolve_media_id(target, page_ns, available_media)
+        filename = posixpath.basename(media_id)
         page_path = _dokuwiki_id_to_path(page_ns, suffix=".md")
         media_path = posixpath.join("_media", media_id)
         md_path = quote(
@@ -158,7 +212,11 @@ def _replace_media(
             safe="/",
         )
     if embed:
-        return f"![{alt}]({md_path})"
+        if Path(target.split("?", 1)[0].strip()).suffix.lower() in {
+            ".avif", ".bmp", ".gif", ".jpeg", ".jpg", ".png", ".svg", ".tif", ".tiff", ".webp",
+        }:
+            return f"![{alt}]({md_path})"
+        return f"[{alt or filename}]({md_path})"
     return f"[{alt}]({md_path})"
 
 
@@ -301,6 +359,7 @@ def _write_history(
     meta_dir: Path,
     current_pages: dict[str, str],
     available_media: set[str],
+    page_titles: dict[str, str],
     *,
     force: bool,
     verbose: bool,
@@ -317,7 +376,7 @@ def _write_history(
             "author": metadata.get("author", ""),
             "summary": metadata.get("summary", ""),
             "type": metadata.get("type", ""),
-            "markdown": _dk_to_md_regex(content, page_id, available_media),
+            "markdown": _dk_to_md_regex(content, page_id, available_media, page_titles),
             "current": False,
         })
 
@@ -402,6 +461,18 @@ def convert_site(pages_dir: Path, output_dir: Path, *, media_dir: Path | None = 
             raise NotADirectoryError(meta_dir)
         history_dir = history_dir or output_dir.with_name(f"{output_dir.name}-history")
 
+    page_titles = {}
+    for txt_path in _iter_txt_files(pages_dir):
+        rel_ns = txt_path.relative_to(pages_dir).with_suffix("")
+        page_id = COLON.join(rel_ns.parts)
+        source = txt_path.read_text(encoding="utf-8")
+        title_match = _HEADING_RE.search(source)
+        page_titles[page_id] = (
+            title_match.group(2).strip()
+            if title_match
+            else page_id.rsplit(COLON, 1)[-1].replace("_", " ")
+        )
+
     available_media = set()
     if media_dir:
         available_media = _copy_media(
@@ -423,10 +494,15 @@ def convert_site(pages_dir: Path, output_dir: Path, *, media_dir: Path | None = 
         debug(verbose, "Converting", page_id, "→", md_rel_path)
 
         src_text = txt_path.read_text(encoding="utf-8")
-        if dk2md and not media_dir:
+        if dk2md and not media_dir and not _NSPAGES_RE.search(src_text):
             md_text = dk2md(src_text, page_id)
         else:
-            md_text = _dk_to_md_regex(src_text, page_id, available_media)
+            md_text = _dk_to_md_regex(
+                src_text,
+                page_id,
+                available_media,
+                page_titles,
+            )
             if media_dir:
                 for match in _IMAGE_RE.finditer(src_text):
                     target = match.group("target").strip()
@@ -450,6 +526,7 @@ def convert_site(pages_dir: Path, output_dir: Path, *, media_dir: Path | None = 
             meta_dir,
             current_pages,
             available_media,
+            page_titles,
             force=force,
             verbose=verbose,
         )
