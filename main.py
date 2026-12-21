@@ -62,7 +62,7 @@ def debug(enabled: bool, *msg: object) -> None:
 
 # ---------------------------------------------------------------------------
 # Primitive regex‑based converter (good enough for most clean pages)
-_HEADING_RE = re.compile(r"^(={2,6})\s*(.*?)\s*\1$", re.MULTILINE)
+_HEADING_RE = re.compile(r"^(={2,6})\s*(.*?)\s*={2,}$", re.MULTILINE)
 _BOLD_ITALIC_REPLACEMENTS: Tuple[Tuple[str, str], ...] = (
     (r"\*\*([^*]+)\*\*", r"**\1**"),  # bold stays bold but normalise spacing
     (r"//([^/\n]+)//", r"*\1*"),      # italic → *italic*
@@ -172,11 +172,16 @@ def _dk_to_md_regex(
             "| " + " | ".join("---" for _ in range(column_count)) + " |",
         ]
         for row in rows[1:]:
-            if row[0]:
+            if row[0] == ":::":
+                row[0] = ""
+            elif row[0]:
                 row[0] = f"**{row[0]}**"
             markdown_rows.append("| " + " | ".join(row) + " |")
         result = "\n".join(markdown_rows)
-        return result + ("\n" if match.group(0).endswith("\n") else "")
+        result += "\n" if match.group(0).endswith("\n") else ""
+        if re.match(r"[ \t]*\r?\n[ \t]*\^", txt[match.end():]):
+            result += "\n<!-- table boundary -->\n"
+        return result
 
     txt = _MIXED_TABLE_RE.sub(mixed_table, txt)
 

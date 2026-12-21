@@ -11,6 +11,11 @@ import main
 
 
 class MediaLinkTests(unittest.TestCase):
+    def test_heading_with_unbalanced_closing_equals_does_not_keep_extra_marker(self):
+        markdown = main._dk_to_md_regex("===== Noter ======\n", "equipment:ms40")
+
+        self.assertEqual(markdown, "##### Noter\n")
+
     def test_dot_in_page_id_is_replaced_for_wikijs_path(self):
         self.assertEqual(main._dokuwiki_id_to_path("manual:faq.v2"), "manual/faq-v2")
 
@@ -202,6 +207,36 @@ class MediaLinkTests(unittest.TestCase):
             "| **Navn** | JET Oscillerende Spindelpudser JBOS-5 |\n"
             "| **Sikkerhed** | Høreværn, sikkerhedsbriller |\n",
         )
+
+    def test_dokuwiki_table_rowspan_continuations_leave_the_cell_blank(self):
+        markdown = main._dk_to_md_regex(
+            "^ Specifikationer | Battery capacity: 5000 mAh |\n"
+            "^ ::: | Voltage: 4.2 V |\n"
+            "^ ::: | Welding current: 6-800 A |\n",
+            "equipment:autospotwelder",
+        )
+
+        self.assertEqual(
+            markdown,
+            "| Specifikationer | Battery capacity: 5000 mAh |\n"
+            "| --- | --- |\n"
+            "|  | Voltage: 4.2 V |\n"
+            "|  | Welding current: 6-800 A |\n",
+        )
+
+    def test_separate_dokuwiki_tables_keep_a_markdown_boundary(self):
+        markdown = main._dk_to_md_regex(
+            "^ QR-ID | HQR1 |\n"
+            "^ Name | First tool |\n\n"
+            "^ QR-ID | HQR2 |\n"
+            "^ Name | Second tool |\n\n"
+            "^ QR-ID | HQR3 |\n"
+            "^ Name | Third tool |\n",
+            "equipment:thorlabs",
+        )
+
+        self.assertEqual(markdown.count("| --- | --- |"), 3)
+        self.assertEqual(markdown.count("<!-- table boundary -->"), 2)
 
     def test_nspages_expands_namespace_pages_using_titles_and_exclusions(self):
         with tempfile.TemporaryDirectory() as temp_dir:
