@@ -206,7 +206,7 @@ class ImportClientTests(unittest.TestCase):
 
         self.assertEqual(
             files[0][2],
-            ("media", "equipment-manuals", "powertools-v2", "drill_press.pdf"),
+            ("equipment-manuals", "powertools-v2", "drill_press.pdf"),
         )
 
     def test_colliding_sanitized_media_folders_are_rejected(self):
@@ -402,7 +402,7 @@ class ImportClientTests(unittest.TestCase):
 
         self.assertEqual(result, (1, 2))
         self.assertEqual([state["title"] for _, state in client.created], ["First"])
-        self.assertIn("/media/photo.png", client.created[0][1]["content"])
+        self.assertIn("/photo.png", client.created[0][1]["content"])
         self.assertEqual([state["title"] for _, state in client.updates], ["Second"])
         self.assertEqual(client.rendered, ["new-page-id"])
         self.assertEqual(manifest_header["site_id"], "site-uuid")

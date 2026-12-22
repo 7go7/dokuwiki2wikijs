@@ -150,7 +150,6 @@ def _media_files(media_dir: Path) -> list[tuple[Path, str, tuple[str, ...]]]:
             continue
         relative = PurePosixPath(path.relative_to(media_dir).as_posix())
         folders = (
-            "media",
             *(_sanitize_asset_folder_segment(part) for part in relative.parts[:-1]),
         )
         filename = _sanitize_asset_segment(relative.name)
