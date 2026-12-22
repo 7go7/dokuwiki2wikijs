@@ -42,6 +42,7 @@ import posixpath
 import re
 import shutil
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Iterable, Tuple
 from urllib.parse import quote
@@ -256,11 +257,23 @@ def _replace_links(match: re.Match[str], page_ns: str) -> str:
 # Helpers
 
 COLON = ":"
+_WIKIJS_PATH_TRANSLATION = str.maketrans({"æ": "ae", "Æ": "Ae", "ø": "o", "Ø": "O"})
 
 
 def _dokuwiki_id_to_path(doku_id: str, *, suffix: str = "", is_media: bool = False) -> str:
     """Convert ``foo:bar.baz`` → ``foo/bar-baz{suffix}`` for Wiki.js paths."""
-    parts = [part.replace(".", "-") for part in doku_id.split(COLON)]
+    parts = []
+    for part in doku_id.split(COLON):
+        transliterated = unicodedata.normalize(
+            "NFKD",
+            part.translate(_WIKIJS_PATH_TRANSLATION),
+        )
+        normalized = "".join(
+            character
+            for character in transliterated
+            if not unicodedata.combining(character)
+        )
+        parts.append(normalized.replace(".", "-"))
     return "/".join(parts) + suffix
 
 

@@ -37,6 +37,24 @@ class MediaLinkTests(unittest.TestCase):
     def test_dot_in_page_id_is_replaced_for_wikijs_path(self):
         self.assertEqual(main._dokuwiki_id_to_path("manual:faq.v2"), "manual/faq-v2")
 
+    def test_danish_page_id_is_transliterated_to_wikijs_path(self):
+        self.assertEqual(
+            main._dokuwiki_id_to_path("infrastruktur:Kameraovervågning"),
+            "infrastruktur/Kameraovervagning",
+        )
+        self.assertEqual(
+            main._dokuwiki_id_to_path("infrastruktur:Elektronikværksted"),
+            "infrastruktur/Elektronikvaerksted",
+        )
+        self.assertEqual(
+            main._dokuwiki_id_to_path("infrastruktur:Træværksted"),
+            "infrastruktur/Traevaerksted",
+        )
+        self.assertEqual(
+            main._dokuwiki_id_to_path("infrastruktur:Metalværksted"),
+            "infrastruktur/Metalvaerksted",
+        )
+
     def test_relative_media_id_is_resolved_from_page_namespace(self):
         markdown = main._dk_to_md_regex("{{diagram.png|Diagram}}", "manual:guide:start")
 
@@ -170,6 +188,17 @@ class MediaLinkTests(unittest.TestCase):
         )
 
         self.assertEqual(markdown, "[Slack](/infrastruktur/it-services/slack)")
+
+    def test_danish_internal_link_uses_transliterated_path(self):
+        markdown = main._dk_to_md_regex(
+            "[[infrastruktur:Kameraovervågning|]]",
+            "infrastruktur:infrastruktur",
+        )
+
+        self.assertEqual(
+            markdown,
+            "[infrastruktur:Kameraovervågning](/infrastruktur/Kameraovervagning)",
+        )
 
     def test_unlabeled_absolute_internal_link_omits_leading_colon_from_label(self):
         markdown = main._dk_to_md_regex(
