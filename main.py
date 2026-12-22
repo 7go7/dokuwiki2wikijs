@@ -209,6 +209,8 @@ def _replace_media(
 ) -> str:
     target = match.group("target")
     alt = match.groupdict().get("alt") or ""
+    query = target.partition("?")[2]
+    link_only = "linkonly" in query.split("&")
     if re.match(r"^(?:https?:|data:|//)", target, re.IGNORECASE):
         md_path = target
         filename = posixpath.basename(target.split("?", 1)[0].strip())
@@ -221,7 +223,7 @@ def _replace_media(
             posixpath.relpath(media_path, start=posixpath.dirname(page_path) or "."),
             safe="/",
         )
-    if embed:
+    if embed and not link_only:
         if Path(target.split("?", 1)[0].strip()).suffix.lower() in {
             ".avif", ".bmp", ".gif", ".jpeg", ".jpg", ".png", ".svg", ".tif", ".tiff", ".webp",
         }:

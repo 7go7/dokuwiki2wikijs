@@ -120,6 +120,18 @@ class MediaLinkTests(unittest.TestCase):
             "[tegninger.pdf](../../_media/equipment/powertools/tegninger.pdf)",
         )
 
+    def test_linkonly_svg_attachment_is_converted_to_a_link(self):
+        markdown = main._dk_to_md_regex(
+            "{{:equipment:lasersaur:hal9k-logo-10mm.svg?linkonly|Hal9k logo, 10 mm bredt}}",
+            "equipment:lasersaur:artwork",
+            {"equipment/lasersaur/hal9k-logo-10mm.svg"},
+        )
+
+        self.assertEqual(
+            markdown,
+            "[Hal9k logo, 10 mm bredt](../../_media/equipment/lasersaur/hal9k-logo-10mm.svg)",
+        )
+
     def test_external_image_urls_are_preserved(self):
         markdown = main._dk_to_md_regex("{{https://example.com/image.png|Remote}}", "start")
 
