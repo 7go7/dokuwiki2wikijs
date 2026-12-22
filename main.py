@@ -71,6 +71,7 @@ _MONOSPACE_RE = re.compile(r"''([^'\n]+)''")
 _FOOTNOTE_RE = re.compile(r"\(\((?P<content>.*?)\)\)", re.S)
 _LINK_RE = re.compile(r"\[\[(?P<target>[^]|]+)(?:\|(?P<label>[^]]*))?]]")
 _IMAGE_RE = re.compile(r"{{(?P<target>[^}|]+)(?:\|(?P<alt>[^}]*))?}}")
+_ROWSPAN_CELL_RE = re.compile(r"(?<=\|)[ \t]*:::[ \t]*(?=\|)")
 _CODEBLOCK_RE = re.compile(r"<code(?: [^>]*)?>\n?(.*?)\n?</code>", re.S)
 _NOWIKI_RE = re.compile(r"<nowiki>(.*?)</nowiki>", re.S)
 _TABLE_HEADER_RE = re.compile(r"^\^(.*)\^(?:ML)?\r?\n?", re.M)
@@ -197,6 +198,7 @@ def _dk_to_md_regex(
         return f"{row}\n{separator}\n"
 
     txt = _TABLE_HEADER_RE.sub(table_header, txt)
+    txt = _ROWSPAN_CELL_RE.sub("  ", txt)
 
     return txt
 

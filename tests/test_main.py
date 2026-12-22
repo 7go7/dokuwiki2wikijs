@@ -265,6 +265,22 @@ class MediaLinkTests(unittest.TestCase):
             "|  | Welding current: 6-800 A |\n",
         )
 
+    def test_pipe_table_rowspan_continuations_leave_the_cell_blank(self):
+        markdown = main._dk_to_md_regex(
+            "^ Materiale ^ Tykkelse ^ Indstilling ^\n"
+            "| Acryl | 2 mm | 1200/100% |\n"
+            "| ::: | 3 mm | 1000/100% |",
+            "equipment:lasersaur:materials",
+        )
+
+        self.assertEqual(
+            markdown,
+            "| Materiale | Tykkelse | Indstilling |\n"
+            "| --- | --- | --- |\n"
+            "| Acryl | 2 mm | 1200/100% |\n"
+            "|  | 3 mm | 1000/100% |",
+        )
+
     def test_separate_dokuwiki_tables_keep_a_markdown_boundary(self):
         markdown = main._dk_to_md_regex(
             "^ QR-ID | HQR1 |\n"
