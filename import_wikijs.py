@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 import mimetypes
 import os
@@ -18,6 +19,8 @@ from pathlib import Path, PurePosixPath
 
 _MEDIA_LINK_RE = re.compile(r"(?P<image>!)?\[(?P<label>[^]]*)\]\((?P<url>[^)]+)\)")
 _IMPORT_MANIFEST_VERSION = 1
+PAGE_ACCESS_GROUPS = {"sommerhack": "Sommerhack"}
+_MANAGED_ACCESS_RULE_PREFIX = "Importer page access: "
 
 
 def _title_from_markdown(content: str, fallback_path: str) -> str:
@@ -452,6 +455,27 @@ class WikiJsClient:
                 offset += len(entries)
         return pages, assets
 
+    def list_groups(self) -> list[dict]:
+        groups = self._request_json("GET", "/groups")
+        if not isinstance(groups, list):
+            raise RuntimeError("Wiki.js groups API returned an unexpected response")
+        return groups
+
+    def get_group(self, group_id: str) -> dict:
+        group_id = urllib.parse.quote(group_id, safe="")
+        group = self._request_json("GET", f"/groups/{group_id}")
+        if not isinstance(group, dict):
+            raise RuntimeError("Wiki.js group API returned an unexpected response")
+        return group
+
+    def update_group_rules(self, group_id: str, rules: list[dict]) -> None:
+        group_id = urllib.parse.quote(group_id, safe="")
+        self._request_json(
+            "PUT",
+            f"/groups/{group_id}",
+            payload={"rules": rules},
+        )
+
     def create_page(self, path: str, locale: str, state: dict) -> str:
         site_id = urllib.parse.quote(self.site_id, safe="")
         response = self._request_json(
@@ -617,6 +641,165 @@ def _api_states(page: dict, media_urls: dict[str, str]) -> list[dict]:
     return states
 
 
+def _normalize_access_path(path: str) -> str:
+    normalized = unicodedata.normalize(
+        "NFC",
+        re.sub(r"\s+", "-", path.strip().strip("/").lower()),
+    )
+    if not normalized or any(part in {"", ".", ".."} for part in normalized.split("/")):
+        raise ValueError(f"Invalid page access path: {path!r}")
+    return normalized
+
+
+def _managed_access_rule_name(path: str, site_id: str, locale: str) -> str:
+    suffix = f" [{site_id}:{locale}]"
+    name = f"{_MANAGED_ACCESS_RULE_PREFIX}{path}{suffix}"
+    if len(name) > 255:
+        path_hash = hashlib.sha256(path.encode("utf-8")).hexdigest()
+        name = f"{_MANAGED_ACCESS_RULE_PREFIX}{path_hash}{suffix}"
+    if len(name) > 255:
+        raise ValueError("Site ID and locale are too long for a managed access rule name")
+    return name
+
+
+def _page_access_rules(
+    group: dict,
+    access_groups: dict[str, str],
+    assigned_paths: set[str],
+    site_id: str,
+    locale: str,
+    *,
+    preserve_assigned: bool = False,
+) -> list[dict]:
+    existing_rules = group.get("rules")
+    if not isinstance(existing_rules, list) or not all(
+        isinstance(rule, dict) for rule in existing_rules
+    ):
+        raise RuntimeError(f"Wiki.js group {group.get('name')!r} has invalid page rules")
+
+    scope_suffix = f" [{site_id}:{locale}]"
+    managed_by_name = {
+        rule["name"]: rule
+        for rule in existing_rules
+        if isinstance(rule.get("name"), str)
+        and rule["name"].startswith(_MANAGED_ACCESS_RULE_PREFIX)
+        and rule["name"].endswith(scope_suffix)
+    }
+    rules = [
+        rule
+        for rule in existing_rules
+        if rule.get("name") not in managed_by_name
+    ]
+    for path in access_groups:
+        name = _managed_access_rule_name(path, site_id, locale)
+        previous = managed_by_name.get(name, {})
+        if preserve_assigned and path in assigned_paths:
+            if previous:
+                rules.append(previous)
+            continue
+        rules.append({
+            "id": previous.get("id") or str(uuid.uuid4()),
+            "name": name,
+            "roles": ["read:pages"],
+            "match": "SUBTREE",
+            "mode": "FORCEALLOW" if path in assigned_paths else "DENY",
+            "path": path,
+            "tags": [],
+            "locales": [locale],
+            "sites": [site_id],
+        })
+    return rules
+
+
+def configure_page_access(
+    client: WikiJsClient,
+    access_groups: dict[str, str],
+    locale: str,
+) -> None:
+    normalized_access_groups = {}
+    for path, group_name in access_groups.items():
+        if (
+            not isinstance(path, str)
+            or not isinstance(group_name, str)
+            or not group_name.strip()
+        ):
+            raise ValueError("Page access configuration must map paths to non-empty group names")
+        normalized_path = _normalize_access_path(path)
+        if normalized_path in normalized_access_groups:
+            raise ValueError(f"Duplicate page access path: {normalized_path}")
+        normalized_access_groups[normalized_path] = group_name.strip()
+
+    groups = client.list_groups()
+    group_ids = {}
+    for item in groups:
+        if not isinstance(item, dict):
+            raise RuntimeError("Wiki.js groups API returned an invalid group")
+        group_id = item.get("id")
+        group_name = item.get("name")
+        if not isinstance(group_id, str) or not group_id or not isinstance(group_name, str):
+            raise RuntimeError("Wiki.js groups API returned a group without an ID or name")
+        key = group_name.casefold()
+        if key in group_ids:
+            raise RuntimeError(f"Wiki.js has multiple groups named {group_name!r}")
+        group_ids[key] = group_id
+
+    assigned_group_ids = {}
+    for path, group_name in normalized_access_groups.items():
+        group_id = group_ids.get(group_name.casefold())
+        if group_id is None:
+            raise ValueError(f"Configured Wiki.js group does not exist: {group_name}")
+        assigned_group_ids[path] = group_id
+
+    group_details = []
+    for group_id in group_ids.values():
+        group = client.get_group(group_id)
+        if (
+            not isinstance(group, dict)
+            or group.get("id") != group_id
+            or not isinstance(group.get("name"), str)
+        ):
+            raise RuntimeError(f"Wiki.js returned unexpected details for group {group_id}")
+        group_details.append(group)
+
+    # Close configured subtrees for other groups before granting the target groups.
+    for group in group_details:
+        assigned_paths = {
+            path
+            for path, group_id in assigned_group_ids.items()
+            if group_id == group["id"]
+        }
+        rules = _page_access_rules(
+            group,
+            normalized_access_groups,
+            assigned_paths,
+            client.site_id,
+            locale,
+            preserve_assigned=True,
+        )
+        if rules != group["rules"]:
+            client.update_group_rules(group["id"], rules)
+            group["rules"] = rules
+
+    # Then grant the configured group(s); Wiki.js FORCEALLOW rules override the matching DENYs.
+    for group in group_details:
+        assigned_paths = {
+            path
+            for path, group_id in assigned_group_ids.items()
+            if group_id == group["id"]
+        }
+        if not assigned_paths:
+            continue
+        rules = _page_access_rules(
+            group,
+            normalized_access_groups,
+            assigned_paths,
+            client.site_id,
+            locale,
+        )
+        if rules != group["rules"]:
+            client.update_group_rules(group["id"], rules)
+
+
 def replay_page(
     client: WikiJsClient,
     page: dict,
@@ -663,6 +846,7 @@ def import_history(
     *,
     resume: bool = False,
     manifest_path: Path | None = None,
+    page_access_groups: dict[str, str] | None = None,
 ) -> tuple[int, int]:
     pages = load_history(history_dir)
     if len({page["path"] for page in pages}) != len(pages):
@@ -713,6 +897,12 @@ def import_history(
         for path in existing_asset_paths:
             if not journal.has_resource("asset", existing_assets[path]["id"]):
                 raise ValueError(f"Existing asset is not owned by this import: {path}")
+
+    configure_page_access(
+        client,
+        PAGE_ACCESS_GROUPS if page_access_groups is None else page_access_groups,
+        locale,
+    )
 
     media_urls = upload_media(
         client,

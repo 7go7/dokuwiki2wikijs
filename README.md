@@ -10,6 +10,7 @@ A Python script that converts DokuWiki pages and media into Markdown files compa
 - **Maps media into Wiki.js-safe asset folders**, using a `media` root and alphanumeric/hyphen folder names.
 - **Exports page revisions** and their DokuWiki author, timestamp, and summary to a history sidecar.
 - **Imports pages, media, and revisions** through the Wiki.js 3 REST API.
+- **Configures page read access** from a path-to-group dictionary.
 - **No external dependencies** required. If `dokuwiki2markdown` is installed, it is used when media copying is disabled; media imports use the built-in converter to rewrite image paths.
 
 ## Installation
@@ -72,7 +73,9 @@ Check the generated files without contacting Wiki.js:
 python import_wikijs.py ./wikijs-import ./wikijs-import-history --dry-run
 ```
 
-Create a Wiki.js **personal access token** for a user allowed to read and create pages, read and upload assets, and read page history. Set it in the environment, then run the importer with the target site UUID:
+The `PAGE_ACCESS_GROUPS` dictionary in `import_wikijs.py` maps Wiki.js path prefixes to the groups allowed to read those subtrees. It defaults to `{"sommerhack": "Sommerhack"}`. For each configured path, the importer denies page reading to other groups and grants it to the named group, scoped to the target site and locale.
+
+Create a Wiki.js **personal access token** for a user allowed to read and create pages, read and upload assets, read page history, and manage groups. Set it in the environment, then run the importer with the target site UUID:
 
 ```bash
 export WIKIJS_TOKEN='your-personal-access-token'
@@ -90,7 +93,7 @@ If an import is interrupted, rerun with `--resume`. It continues only when the c
 
 ### Roll Back an Import
 
-The rollback command is a dry run unless `--apply` is supplied. It checks the manifest's site and URL, then deletes only the recorded page and asset IDs. Page deletion moves pages to the recycle bin; asset deletion removes the asset from storage. It does not change Wiki.js configuration or purge the recycle bin.
+The rollback command is a dry run unless `--apply` is supplied. It checks the manifest's site and URL, then deletes only the recorded page and asset IDs. Page deletion moves pages to the recycle bin; asset deletion removes the asset from storage. It does not change other Wiki.js configuration or purge the recycle bin.
 
 ```bash
 MANIFEST=./wikijs-import-history/wikijs-import-00000000-0000-0000-0000-000000000000.jsonl
@@ -99,7 +102,7 @@ python rollback_wikijs.py "$MANIFEST" \
     --site-id 00000000-0000-0000-0000-000000000000
 ```
 
-Review the listed IDs and paths, then add `--apply` to perform the rollback. The token must also be allowed to delete pages and manage assets. Keep a backup of the Wiki.js database and asset storage as a recovery precaution. A new import after rollback needs a new manifest path; rollback records make the old manifest non-resumable.
+Review the listed IDs and paths, then add `--apply` to perform the rollback. The token must also be allowed to delete pages and manage assets. Rollback does not revert group access rules applied by the importer. Keep a backup of the Wiki.js database and asset storage as a recovery precaution. A new import after rollback needs a new manifest path; rollback records make the old manifest non-resumable.
 
 ## License
 

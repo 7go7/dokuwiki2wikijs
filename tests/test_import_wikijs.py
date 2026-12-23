@@ -31,6 +31,26 @@ class FakeImportClient:
         self.api_url = "https://wiki.example.com/_api"
         self.site_id = "site-uuid"
         self.existing_pages = existing_pages or {}
+        self.groups = [
+            {
+                "id": "users-group-id",
+                "name": "Users",
+                "rules": [{
+                    "id": "users-default-rule",
+                    "name": "Default Rule",
+                    "roles": ["read:pages"],
+                    "match": "START",
+                    "mode": "ALLOW",
+                    "path": "",
+                    "tags": [],
+                    "locales": [],
+                    "sites": [],
+                }],
+            },
+            {"id": "sommerhack-group-id", "name": "Sommerhack", "rules": []},
+            {"id": "guests-group-id", "name": "Guests", "rules": []},
+        ]
+        self.group_updates = []
         self.updates = []
         self.created = []
         self.rendered = []
@@ -40,6 +60,18 @@ class FakeImportClient:
 
     def list_existing(self, _locale):
         return self.existing_pages, {}
+
+    def list_groups(self):
+        return [{"id": group["id"], "name": group["name"]} for group in self.groups]
+
+    def get_group(self, group_id):
+        group = next(group for group in self.groups if group["id"] == group_id)
+        return json.loads(json.dumps(group))
+
+    def update_group_rules(self, group_id, rules):
+        group = next(group for group in self.groups if group["id"] == group_id)
+        group["rules"] = json.loads(json.dumps(rules))
+        self.group_updates.append((group_id, rules))
 
     def create_page(self, path, _locale, state):
         self.created.append((path, state))
@@ -71,6 +103,135 @@ class FakeImportClient:
 
 
 class ImportClientTests(unittest.TestCase):
+    def test_group_api_uses_v3_endpoints_and_preserves_rule_payload(self):
+        client = import_wikijs.WikiJsClient(
+            "https://wiki.example.com",
+            "personal-token",
+            "site-uuid",
+        )
+        rule = {
+            "id": "rule-uuid",
+            "name": "Sommerhack access",
+            "roles": ["read:pages"],
+            "match": "SUBTREE",
+            "mode": "DENY",
+            "path": "sommerhack",
+            "tags": [],
+            "locales": ["en"],
+            "sites": ["site-uuid"],
+        }
+        requests = []
+
+        def fake_urlopen(request, timeout):
+            requests.append(request)
+            if request.full_url.endswith("/groups"):
+                return FakeResponse(json.dumps([{"id": "group-uuid", "name": "Users"}]).encode())
+            if request.method == "GET":
+                return FakeResponse(json.dumps({
+                    "id": "group-uuid",
+                    "name": "Users",
+                    "rules": [rule],
+                }).encode())
+            return FakeResponse(json.dumps({"ok": True}).encode())
+
+        with patch("import_wikijs.urllib.request.urlopen", side_effect=fake_urlopen):
+            self.assertEqual(client.list_groups(), [{"id": "group-uuid", "name": "Users"}])
+            self.assertEqual(client.get_group("group-uuid")["rules"], [rule])
+            client.update_group_rules("group-uuid", [rule])
+
+        self.assertEqual(
+            [(request.method, request.full_url) for request in requests],
+            [
+                ("GET", "https://wiki.example.com/_api/groups"),
+                ("GET", "https://wiki.example.com/_api/groups/group-uuid"),
+                ("PUT", "https://wiki.example.com/_api/groups/group-uuid"),
+            ],
+        )
+        self.assertEqual(json.loads(requests[2].data), {"rules": [rule]})
+
+    def test_page_access_rules_deny_other_groups_and_allow_configured_group(self):
+        client = FakeImportClient()
+
+        import_wikijs.configure_page_access(
+            client,
+            {"sommerhack": "Sommerhack"},
+            "en",
+        )
+
+        rules_by_group = {
+            group["name"]: group["rules"]
+            for group in client.groups
+        }
+        managed_name = "Importer page access: sommerhack [site-uuid:en]"
+        self.assertEqual(len(rules_by_group["Users"]), 2)
+        self.assertEqual(rules_by_group["Users"][0]["name"], "Default Rule")
+        for group_name in ("Users", "Guests"):
+            rule = next(rule for rule in rules_by_group[group_name] if rule["name"] == managed_name)
+            self.assertEqual(rule["mode"], "DENY")
+            self.assertEqual(rule["path"], "sommerhack")
+            self.assertEqual(rule["match"], "SUBTREE")
+            self.assertEqual(rule["roles"], ["read:pages"])
+            self.assertEqual(rule["locales"], ["en"])
+            self.assertEqual(rule["sites"], ["site-uuid"])
+        target_rule = next(
+            rule
+            for rule in rules_by_group["Sommerhack"]
+            if rule["name"] == managed_name
+        )
+        self.assertEqual(target_rule["mode"], "FORCEALLOW")
+
+        update_count = len(client.group_updates)
+        import_wikijs.configure_page_access(
+            client,
+            {"sommerhack": "Sommerhack"},
+            "en",
+        )
+        self.assertEqual(len(client.group_updates), update_count)
+
+    def test_page_access_rules_are_kept_separate_for_each_locale(self):
+        client = FakeImportClient()
+
+        for locale in ("en", "da"):
+            import_wikijs.configure_page_access(
+                client,
+                {"sommerhack": "Sommerhack"},
+                locale,
+            )
+
+        target_rules = next(
+            group["rules"]
+            for group in client.groups
+            if group["name"] == "Sommerhack"
+        )
+        self.assertEqual(
+            {rule["locales"][0] for rule in target_rules},
+            {"en", "da"},
+        )
+
+        import_wikijs.configure_page_access(client, {}, "en")
+
+        target_rules = next(
+            group["rules"]
+            for group in client.groups
+            if group["name"] == "Sommerhack"
+        )
+        self.assertEqual(
+            {rule["locales"][0] for rule in target_rules},
+            {"da"},
+        )
+
+    def test_page_access_configuration_requires_existing_group_before_updates(self):
+        client = FakeImportClient()
+
+        with self.assertRaisesRegex(ValueError, "does not exist: Missing"):
+            import_wikijs.configure_page_access(
+                client,
+                {"sommerhack": "Missing"},
+                "en",
+            )
+
+        self.assertEqual(client.group_updates, [])
+
     def test_create_and_update_use_v3_page_rest_endpoints(self):
         client = import_wikijs.WikiJsClient(
             "https://wiki.example.com",
