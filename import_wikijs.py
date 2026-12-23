@@ -846,6 +846,7 @@ def import_history(
     resume: bool = False,
     manifest_path: Path | None = None,
     page_access_groups: dict[str, str] | None = None,
+    page_access_client: WikiJsClient | None = None,
 ) -> tuple[int, int]:
     pages = load_history(history_dir)
     if len({page["path"] for page in pages}) != len(pages):
@@ -898,7 +899,7 @@ def import_history(
                 raise ValueError(f"Existing asset is not owned by this import: {path}")
 
     configure_page_access(
-        client,
+        page_access_client or client,
         PAGE_ACCESS_GROUPS if page_access_groups is None else page_access_groups,
         locale,
     )
@@ -951,7 +952,12 @@ def main() -> None:
     parser.add_argument(
         "--token-env",
         default="WIKIJS_TOKEN",
-        help="Environment variable holding a Wiki.js personal access token",
+        help="Environment variable holding the Wiki.js personal access token for page and asset operations",
+    )
+    parser.add_argument(
+        "--access-token-env",
+        default="WIKIJS_ACCESS_TOKEN",
+        help="Environment variable holding a Wiki.js system API key for group access rules",
     )
     parser.add_argument(
         "--resume",
@@ -980,9 +986,22 @@ def main() -> None:
         parser.error("--site-id is required unless --dry-run is used")
     token = os.environ.get(args.token_env)
     if not token:
-        parser.error(f"Set environment variable {args.token_env} with a Wiki.js personal access token")
+        parser.error(
+            f"Set environment variable {args.token_env} with a Wiki.js personal access token"
+        )
+    access_token = os.environ.get(args.access_token_env)
+    if PAGE_ACCESS_GROUPS and not access_token:
+        parser.error(
+            f"Set environment variable {args.access_token_env} with a Wiki.js system API key "
+            "that can manage groups"
+        )
 
     client = WikiJsClient(args.url, token, args.site_id)
+    page_access_client = (
+        WikiJsClient(args.url, access_token, args.site_id)
+        if access_token
+        else None
+    )
     page_count, version_count = import_history(
         client,
         args.history_dir,
@@ -990,6 +1009,7 @@ def main() -> None:
         args.locale,
         resume=args.resume,
         manifest_path=args.manifest,
+        page_access_client=page_access_client,
     )
     print(f"Import finished: {page_count} pages and {version_count} revisions.")
     manifest_path = args.manifest or (

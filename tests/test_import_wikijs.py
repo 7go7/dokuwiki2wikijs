@@ -556,12 +556,21 @@ class ImportClientTests(unittest.TestCase):
             media.mkdir()
             (media / "photo.png").write_bytes(b"photo")
             client = FakeImportClient()
+            page_access_client = FakeImportClient()
 
-            result = import_wikijs.import_history(client, history, media, "en")
+            result = import_wikijs.import_history(
+                client,
+                history,
+                media,
+                "en",
+                page_access_client=page_access_client,
+            )
             run_manifest = history / "wikijs-import-site-uuid.jsonl"
             manifest_header, records, _ = import_wikijs.read_import_manifest(run_manifest)
 
         self.assertEqual(result, (1, 2))
+        self.assertEqual(client.group_updates, [])
+        self.assertTrue(page_access_client.group_updates)
         self.assertEqual([state["title"] for _, state in client.created], ["First"])
         self.assertIn("/photo.png", client.created[0][1]["content"])
         self.assertEqual([state["title"] for _, state in client.updates], ["Second"])

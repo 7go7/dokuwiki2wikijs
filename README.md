@@ -76,15 +76,18 @@ python import_wikijs.py ./wikijs-import ./wikijs-import-history --dry-run
 
 The `PAGE_ACCESS_GROUPS` dictionary in `import_wikijs.py` maps Wiki.js path prefixes to the groups allowed to read those subtrees. It defaults to `{"sommerhack": "Sommerhack"}`. For each configured path, the importer denies page reading to other groups and grants it to the named group, scoped to the target site and locale.
 
-Create a Wiki.js **personal access token** for a user allowed to read and create pages, read and upload assets, read page history, and manage groups. Set it in the environment, then run the importer with the target site UUID:
+The importer needs two credentials because Wiki.js requires a logged-in user for asset uploads, while group-rule updates require group-management permissions:
 
 ```bash
 export WIKIJS_TOKEN='your-personal-access-token'
+export WIKIJS_ACCESS_TOKEN='your-system-api-key'
 python import_wikijs.py ./wikijs-import ./wikijs-import-history \
     --url https://wiki.example.com \
     --site-id 00000000-0000-0000-0000-000000000000 \
     --locale en
 ```
+
+The personal access token (`WIKIJS_TOKEN`, or `--token-env`) needs page and asset write scopes for import, plus page read access for listing and resuming. The system API key (`WIKIJS_ACCESS_TOKEN`, or `--access-token-env`) is used only to update group rules; its assigned groups must grant `manage:groups` or `write:groups`. API keys cannot upload assets, and personal access token scopes do not include group management. The key inherits permissions from its assigned groups; the administrator who creates it does not automatically grant permissions to the key.
 
 The importer writes a rollback manifest to `./wikijs-import-history/wikijs-import-<site-id>.jsonl` by default. Keep it with the export, and pass the same `--manifest` path when resuming an interrupted import.
 
