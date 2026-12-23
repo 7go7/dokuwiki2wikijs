@@ -357,7 +357,7 @@ class MediaLinkTests(unittest.TestCase):
         self.assertNotIn("[Meetings](/planning/meetings/start)", markdown)
         self.assertNotIn("[Board meeting]", markdown)
 
-    def test_wiki_namespace_pages_are_not_converted_or_exported_to_history(self):
+    def test_dokuwiki_system_pages_are_not_converted_or_exported_to_history(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             pages = root / "data" / "pages"
@@ -367,15 +367,28 @@ class MediaLinkTests(unittest.TestCase):
             history = root / "history"
             wiki_page = pages / "wiki" / "syntax.txt"
             start_page = pages / "start.txt"
-            archived_wiki_page = attic / "wiki" / "syntax.1700000000.txt.gz"
+            menu_page = pages / "menu.txt"
+            sidebar_page = pages / "sidebar.txt"
+            archived_system_pages = [
+                attic / "wiki" / "syntax.1700000000.txt.gz",
+                attic / "menu.1700000001.txt.gz",
+                attic / "sidebar.1700000002.txt.gz",
+            ]
             wiki_page.parent.mkdir(parents=True)
             start_page.parent.mkdir(parents=True, exist_ok=True)
-            archived_wiki_page.parent.mkdir(parents=True)
+            for path in archived_system_pages:
+                path.parent.mkdir(parents=True, exist_ok=True)
             meta.mkdir(parents=True)
             wiki_page.write_text("====== DokuWiki syntax ======\n", encoding="utf-8")
-            start_page.write_text("<nspages wiki>\n", encoding="utf-8")
-            with gzip.open(archived_wiki_page, "wt", encoding="utf-8") as revision:
-                revision.write("Archived DokuWiki syntax")
+            start_page.write_text(
+                "<nspages wiki>\n\n<nspages>\n",
+                encoding="utf-8",
+            )
+            menu_page.write_text("====== Menu ======\n", encoding="utf-8")
+            sidebar_page.write_text("====== Sidebar ======\n", encoding="utf-8")
+            for path in archived_system_pages:
+                with gzip.open(path, "wt", encoding="utf-8") as revision:
+                    revision.write("Archived DokuWiki system page")
 
             with patch.object(main, "dk2md", None):
                 main.convert_site(
@@ -387,7 +400,12 @@ class MediaLinkTests(unittest.TestCase):
                 )
 
             self.assertFalse((output / "wiki" / "syntax.md").exists())
-            self.assertNotIn("[DokuWiki syntax]", (output / "start.md").read_text(encoding="utf-8"))
+            self.assertFalse((output / "menu.md").exists())
+            self.assertFalse((output / "sidebar.md").exists())
+            start_markdown = (output / "start.md").read_text(encoding="utf-8")
+            self.assertNotIn("[DokuWiki syntax]", start_markdown)
+            self.assertNotIn("[Menu]", start_markdown)
+            self.assertNotIn("[Sidebar]", start_markdown)
             records = [
                 json.loads(line)
                 for line in (history / "manifest.jsonl").read_text(encoding="utf-8").splitlines()

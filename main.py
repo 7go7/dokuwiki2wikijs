@@ -380,9 +380,12 @@ def _iter_attic_revisions(attic_dir: Path) -> Iterable[tuple[str, int, str]]:
         yield page_id, timestamp, content
 
 
-def _is_wiki_namespace_page(page_id: str) -> bool:
-    namespace, separator, _ = page_id.partition(COLON)
-    return bool(separator) and namespace.casefold() == "wiki"
+def _is_dokuwiki_system_page(page_id: str) -> bool:
+    normalized_id = page_id.casefold()
+    namespace, separator, _ = normalized_id.partition(COLON)
+    return normalized_id in {"menu", "sidebar"} or (
+        bool(separator) and namespace == "wiki"
+    )
 
 
 def _write_history(
@@ -402,7 +405,7 @@ def _write_history(
     changes = _load_change_logs(meta_dir)
     revisions: dict[str, list[dict[str, object]]] = {}
     for page_id, timestamp, content in _iter_attic_revisions(attic_dir):
-        if _is_wiki_namespace_page(page_id):
+        if _is_dokuwiki_system_page(page_id):
             continue
         metadata = changes.get(page_id, {}).get(timestamp, {})
         revisions.setdefault(page_id, []).append({
@@ -499,7 +502,7 @@ def convert_site(pages_dir: Path, output_dir: Path, *, media_dir: Path | None = 
     for txt_path in _iter_txt_files(pages_dir):
         rel_ns = txt_path.relative_to(pages_dir).with_suffix("")
         page_id = COLON.join(rel_ns.parts)
-        if _is_wiki_namespace_page(page_id):
+        if _is_dokuwiki_system_page(page_id):
             continue
         source = txt_path.read_text(encoding="utf-8")
         title_match = _HEADING_RE.search(source)
@@ -524,7 +527,7 @@ def convert_site(pages_dir: Path, output_dir: Path, *, media_dir: Path | None = 
     for txt_path in _iter_txt_files(pages_dir):
         rel_ns = txt_path.relative_to(pages_dir).with_suffix("")  # remove .txt
         page_id = COLON.join(rel_ns.parts)
-        if _is_wiki_namespace_page(page_id):
+        if _is_dokuwiki_system_page(page_id):
             continue
         md_rel_path = Path(_dokuwiki_id_to_path(page_id, suffix=".md"))
         md_abs_path = output_dir / md_rel_path
