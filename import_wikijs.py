@@ -19,7 +19,7 @@ from pathlib import Path, PurePosixPath
 
 _MEDIA_LINK_RE = re.compile(r"(?P<image>!)?\[(?P<label>[^]]*)\]\((?P<url>[^)]+)\)")
 _IMPORT_MANIFEST_VERSION = 1
-PAGE_ACCESS_GROUPS = {"sommerhack": "Sommerhack"}
+PAGE_ACCESS_GROUPS = {"planning/sommerhack": "Sommerhack"}
 _MANAGED_ACCESS_RULE_PREFIX = "Importer page access: "
 
 
