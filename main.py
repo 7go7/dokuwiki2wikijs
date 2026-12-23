@@ -72,6 +72,10 @@ _MONOSPACE_RE = re.compile(r"''([^'\n]+)''")
 _FOOTNOTE_RE = re.compile(r"\(\((?P<content>.*?)\)\)", re.S)
 _LINK_RE = re.compile(r"\[\[(?P<target>[^]|]+)(?:\|(?P<label>[^]]*))?]]")
 _IMAGE_RE = re.compile(r"{{(?P<target>[^}|]+)(?:\|(?P<alt>[^}]*))?}}")
+_YOUTUBE_RE = re.compile(
+    r"{{youtube>(?P<video_id>[A-Za-z0-9_-]{11})(?:\?[^}|]*)?(?:\|[^}]*)?}}",
+    re.IGNORECASE,
+)
 _ROWSPAN_CELL_RE = re.compile(r"(?<=\|)[ \t]*:::[ \t]*(?=\|)")
 _CODEBLOCK_RE = re.compile(r"<code(?: [^>]*)?>\n?(.*?)\n?</code>", re.S)
 _NOWIKI_RE = re.compile(r"<nowiki>(.*?)</nowiki>", re.S)
@@ -157,6 +161,16 @@ def _dk_to_md_regex(
     # Code blocks
     txt = _CODEBLOCK_RE.sub(lambda m: f"```\n{m.group(1).rstrip()}\n```", txt)
     txt = _NOWIKI_RE.sub(lambda m: f"```\n{m.group(1).rstrip()}\n```", txt)
+
+    def youtube_embed(match: re.Match[str]) -> str:
+        return (
+            '<iframe width="560" height="315" '
+            f'src="https://www.youtube-nocookie.com/embed/{match.group("video_id")}" '
+            'allow="accelerometer; autoplay; clipboard-write; encrypted-media; '
+            'gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>'
+        )
+
+    txt = _YOUTUBE_RE.sub(youtube_embed, txt)
 
     # Images – rewrite to Markdown syntax and path
     txt = _IMAGE_RE.sub(
@@ -547,6 +561,8 @@ def convert_site(pages_dir: Path, output_dir: Path, *, media_dir: Path | None = 
             if media_dir:
                 for match in _IMAGE_RE.finditer(src_text):
                     target = match.group("target").strip()
+                    if _YOUTUBE_RE.fullmatch(match.group(0)):
+                        continue
                     if re.match(r"^(?:https?:|data:|//)", target, re.IGNORECASE):
                         continue
                     if _resolve_media_id(target, page_id, available_media) not in available_media:

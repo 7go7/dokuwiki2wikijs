@@ -155,6 +155,20 @@ class MediaLinkTests(unittest.TestCase):
 
         self.assertEqual(markdown, "![Remote](https://example.com/image.png)")
 
+    def test_dokuwiki_youtube_embed_becomes_a_wikijs_iframe(self):
+        markdown = main._dk_to_md_regex(
+            "{{youtube>dIbbmMW248U?}}",
+            "koekken:kaffemaskine",
+        )
+
+        self.assertEqual(
+            markdown,
+            '<iframe width="560" height="315" '
+            'src="https://www.youtube-nocookie.com/embed/dIbbmMW248U" '
+            'allow="accelerometer; autoplay; clipboard-write; encrypted-media; '
+            'gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>',
+        )
+
     def test_external_links_are_preserved(self):
         markdown = main._dk_to_md_regex(
             "[[http://www.skalborgpizza.dk/|Skalborg pizza]]\n"
@@ -472,7 +486,8 @@ class MediaLinkTests(unittest.TestCase):
             page.parent.mkdir(parents=True)
             media.mkdir()
             page.write_text(
-                "{{missing.png}} {{https://example.com/image.png}}",
+                "{{missing.png}} {{https://example.com/image.png}} "
+                "{{youtube>dIbbmMW248U?}}",
                 encoding="utf-8",
             )
             stderr = io.StringIO()

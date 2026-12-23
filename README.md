@@ -5,6 +5,7 @@ A Python script that converts DokuWiki pages and media into Markdown files compa
 ## Features
 
 - **Converts DokuWiki pages** into Markdown format, with the proper headings, links, images, code blocks, bold/italic formatting, and tables.
+- **Converts DokuWiki YouTube embeds** into Wiki.js iframes; target pages must grant the importer `write:scripts` permission for the embeds to render.
 - **Preserves the DokuWiki namespace** hierarchy, converting `foo:bar:baz` into `foo/bar/baz.md`.
 - **Skips DokuWiki's built-in pages** (`wiki:` namespace, root `menu`, and root `sidebar`) during page and revision conversion.
 - **Copies media files** from DokuWiki’s `data/media` directory into a top-level `_media` folder and rewrites references relative to each Markdown page.
