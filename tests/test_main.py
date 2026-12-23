@@ -37,6 +37,24 @@ class MediaLinkTests(unittest.TestCase):
     def test_dot_in_page_id_is_replaced_for_wikijs_path(self):
         self.assertEqual(main._dokuwiki_id_to_path("manual:faq.v2"), "manual/faq-v2")
 
+    def test_danish_page_id_is_transliterated_to_wikijs_path(self):
+        self.assertEqual(
+            main._dokuwiki_id_to_path("infrastruktur:Kameraovervågning"),
+            "infrastruktur/Kameraovervagning",
+        )
+        self.assertEqual(
+            main._dokuwiki_id_to_path("infrastruktur:Elektronikværksted"),
+            "infrastruktur/Elektronikvaerksted",
+        )
+        self.assertEqual(
+            main._dokuwiki_id_to_path("infrastruktur:Træværksted"),
+            "infrastruktur/Traevaerksted",
+        )
+        self.assertEqual(
+            main._dokuwiki_id_to_path("infrastruktur:Metalværksted"),
+            "infrastruktur/Metalvaerksted",
+        )
+
     def test_relative_media_id_is_resolved_from_page_namespace(self):
         markdown = main._dk_to_md_regex("{{diagram.png|Diagram}}", "manual:guide:start")
 
@@ -120,6 +138,18 @@ class MediaLinkTests(unittest.TestCase):
             "[tegninger.pdf](../../_media/equipment/powertools/tegninger.pdf)",
         )
 
+    def test_linkonly_svg_attachment_is_converted_to_a_link(self):
+        markdown = main._dk_to_md_regex(
+            "{{:equipment:lasersaur:hal9k-logo-10mm.svg?linkonly|Hal9k logo, 10 mm bredt}}",
+            "equipment:lasersaur:artwork",
+            {"equipment/lasersaur/hal9k-logo-10mm.svg"},
+        )
+
+        self.assertEqual(
+            markdown,
+            "[Hal9k logo, 10 mm bredt](../../_media/equipment/lasersaur/hal9k-logo-10mm.svg)",
+        )
+
     def test_external_image_urls_are_preserved(self):
         markdown = main._dk_to_md_regex("{{https://example.com/image.png|Remote}}", "start")
 
@@ -158,6 +188,17 @@ class MediaLinkTests(unittest.TestCase):
         )
 
         self.assertEqual(markdown, "[Slack](/infrastruktur/it-services/slack)")
+
+    def test_danish_internal_link_uses_transliterated_path(self):
+        markdown = main._dk_to_md_regex(
+            "[[infrastruktur:Kameraovervågning|]]",
+            "infrastruktur:infrastruktur",
+        )
+
+        self.assertEqual(
+            markdown,
+            "[infrastruktur:Kameraovervågning](/infrastruktur/Kameraovervagning)",
+        )
 
     def test_unlabeled_absolute_internal_link_omits_leading_colon_from_label(self):
         markdown = main._dk_to_md_regex(
@@ -251,6 +292,22 @@ class MediaLinkTests(unittest.TestCase):
             "| --- | --- |\n"
             "|  | Voltage: 4.2 V |\n"
             "|  | Welding current: 6-800 A |\n",
+        )
+
+    def test_pipe_table_rowspan_continuations_leave_the_cell_blank(self):
+        markdown = main._dk_to_md_regex(
+            "^ Materiale ^ Tykkelse ^ Indstilling ^\n"
+            "| Acryl | 2 mm | 1200/100% |\n"
+            "| ::: | 3 mm | 1000/100% |",
+            "equipment:lasersaur:materials",
+        )
+
+        self.assertEqual(
+            markdown,
+            "| Materiale | Tykkelse | Indstilling |\n"
+            "| --- | --- | --- |\n"
+            "| Acryl | 2 mm | 1200/100% |\n"
+            "|  | 3 mm | 1000/100% |",
         )
 
     def test_separate_dokuwiki_tables_keep_a_markdown_boundary(self):

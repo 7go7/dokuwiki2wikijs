@@ -42,6 +42,7 @@ import posixpath
 import re
 import shutil
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Iterable, Tuple
 from urllib.parse import quote
@@ -71,6 +72,7 @@ _MONOSPACE_RE = re.compile(r"''([^'\n]+)''")
 _FOOTNOTE_RE = re.compile(r"\(\((?P<content>.*?)\)\)", re.S)
 _LINK_RE = re.compile(r"\[\[(?P<target>[^]|]+)(?:\|(?P<label>[^]]*))?]]")
 _IMAGE_RE = re.compile(r"{{(?P<target>[^}|]+)(?:\|(?P<alt>[^}]*))?}}")
+_ROWSPAN_CELL_RE = re.compile(r"(?<=\|)[ \t]*:::[ \t]*(?=\|)")
 _CODEBLOCK_RE = re.compile(r"<code(?: [^>]*)?>\n?(.*?)\n?</code>", re.S)
 _NOWIKI_RE = re.compile(r"<nowiki>(.*?)</nowiki>", re.S)
 _TABLE_HEADER_RE = re.compile(r"^\^(.*)\^(?:ML)?\r?\n?", re.M)
@@ -197,6 +199,7 @@ def _dk_to_md_regex(
         return f"{row}\n{separator}\n"
 
     txt = _TABLE_HEADER_RE.sub(table_header, txt)
+    txt = _ROWSPAN_CELL_RE.sub("  ", txt)
 
     return txt
 
@@ -209,6 +212,8 @@ def _replace_media(
 ) -> str:
     target = match.group("target")
     alt = match.groupdict().get("alt") or ""
+    query = target.partition("?")[2]
+    link_only = "linkonly" in query.split("&")
     if re.match(r"^(?:https?:|data:|//)", target, re.IGNORECASE):
         md_path = target
         filename = posixpath.basename(target.split("?", 1)[0].strip())
@@ -221,7 +226,7 @@ def _replace_media(
             posixpath.relpath(media_path, start=posixpath.dirname(page_path) or "."),
             safe="/",
         )
-    if embed:
+    if embed and not link_only:
         if Path(target.split("?", 1)[0].strip()).suffix.lower() in {
             ".avif", ".bmp", ".gif", ".jpeg", ".jpg", ".png", ".svg", ".tif", ".tiff", ".webp",
         }:
@@ -252,11 +257,23 @@ def _replace_links(match: re.Match[str], page_ns: str) -> str:
 # Helpers
 
 COLON = ":"
+_WIKIJS_PATH_TRANSLATION = str.maketrans({"æ": "ae", "Æ": "Ae", "ø": "o", "Ø": "O"})
 
 
 def _dokuwiki_id_to_path(doku_id: str, *, suffix: str = "", is_media: bool = False) -> str:
     """Convert ``foo:bar.baz`` → ``foo/bar-baz{suffix}`` for Wiki.js paths."""
-    parts = [part.replace(".", "-") for part in doku_id.split(COLON)]
+    parts = []
+    for part in doku_id.split(COLON):
+        transliterated = unicodedata.normalize(
+            "NFKD",
+            part.translate(_WIKIJS_PATH_TRANSLATION),
+        )
+        normalized = "".join(
+            character
+            for character in transliterated
+            if not unicodedata.combining(character)
+        )
+        parts.append(normalized.replace(".", "-"))
     return "/".join(parts) + suffix
 
 
