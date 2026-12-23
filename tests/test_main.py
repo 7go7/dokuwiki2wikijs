@@ -357,6 +357,43 @@ class MediaLinkTests(unittest.TestCase):
         self.assertNotIn("[Meetings](/planning/meetings/start)", markdown)
         self.assertNotIn("[Board meeting]", markdown)
 
+    def test_wiki_namespace_pages_are_not_converted_or_exported_to_history(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            pages = root / "data" / "pages"
+            attic = root / "data" / "attic"
+            meta = root / "data" / "meta"
+            output = root / "markdown"
+            history = root / "history"
+            wiki_page = pages / "wiki" / "syntax.txt"
+            start_page = pages / "start.txt"
+            archived_wiki_page = attic / "wiki" / "syntax.1700000000.txt.gz"
+            wiki_page.parent.mkdir(parents=True)
+            start_page.parent.mkdir(parents=True, exist_ok=True)
+            archived_wiki_page.parent.mkdir(parents=True)
+            meta.mkdir(parents=True)
+            wiki_page.write_text("====== DokuWiki syntax ======\n", encoding="utf-8")
+            start_page.write_text("<nspages wiki>\n", encoding="utf-8")
+            with gzip.open(archived_wiki_page, "wt", encoding="utf-8") as revision:
+                revision.write("Archived DokuWiki syntax")
+
+            with patch.object(main, "dk2md", None):
+                main.convert_site(
+                    pages,
+                    output,
+                    attic_dir=attic,
+                    meta_dir=meta,
+                    history_dir=history,
+                )
+
+            self.assertFalse((output / "wiki" / "syntax.md").exists())
+            self.assertNotIn("[DokuWiki syntax]", (output / "start.md").read_text(encoding="utf-8"))
+            records = [
+                json.loads(line)
+                for line in (history / "manifest.jsonl").read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertEqual([record["page_id"] for record in records], ["start"])
+
     def test_converted_media_link_resolves_to_copied_file(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
