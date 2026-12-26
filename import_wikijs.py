@@ -609,7 +609,7 @@ def upload_media(
             except RuntimeError as exc:
                 raise RuntimeError(
                     f"Failed to upload media {relative!r} to Wiki.js folder "
-                    f"{folder_path!r}: {exc}"
+                    f"{folder_path!r} using locale {locale!r}: {exc}"
                 ) from exc
             actual_path = posixpath.join(
                 asset.get("folderPath") or "",

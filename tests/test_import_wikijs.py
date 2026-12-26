@@ -356,6 +356,25 @@ class ImportClientTests(unittest.TestCase):
             self.assertEqual(asset["folderPath"], "media")
             self.assertEqual(import_wikijs._asset_url(asset), "/media/photo.png")
 
+    def test_media_upload_error_includes_locale(self):
+        class FailingClient:
+            def upload_asset(self, *_args):
+                raise RuntimeError('Wiki.js API returned HTTP 400: {"error":"localeNotActive"}')
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            media = Path(temp_dir)
+            (media / "photo.png").write_bytes(b"image-bytes")
+
+            with self.assertRaisesRegex(RuntimeError, "using locale 'en'"):
+                import_wikijs.upload_media(
+                    FailingClient(),
+                    media,
+                    "en",
+                    {},
+                    None,
+                    resume=False,
+                )
+
     def test_media_folder_paths_use_wikijs_safe_segments(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             media = Path(temp_dir)
